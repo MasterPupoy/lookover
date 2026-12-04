@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agentCursorSchema, findingAgentFields } from './agent-schema'
 import { nextRoleColour, pageUrl, redactSensitiveFinding, safeResumeUrl } from './logic'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
 import { roleColours, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
@@ -54,12 +55,14 @@ const findingBase = {
   id: z.uuid(), note: z.string().max(20000), timestamp: z.iso.datetime(),
   exportedAt: z.iso.datetime().optional(),
   archivedAt: z.iso.datetime().optional(),
+  ...findingAgentFields,
   paneSnapshot: z.object({ id: paneId, label: z.string().max(120), context: z.string().max(20000) }).optional()
 }
 const legacyElementFinding = selectionSchema.extend({
   ...findingBase, kind: z.literal('element').default('element'),
   paneId, role: z.string().max(120),
-  screenshot: z.string().regex(/^(?:[a-f0-9-]{36}\.png|skipped: sensitive path)$/)
+  screenshot: z.string().regex(/^(?:[a-f0-9-]{36}\.png|skipped: sensitive path)$/),
+  agentSafeScreenshot: z.literal(true).optional()
 })
 const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()
@@ -150,7 +153,8 @@ function finishState(state: Omit<AppState, 'panes' | 'tiling' | 'liveWorkspaceId
     })
   }))
   const findings = state.findings.map(original => {
-    const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
+    const migrated = original.exportedAt && !original.sentAt ? { ...original, sentAt: original.exportedAt } : original
+    const finding = migrated.kind === 'element' ? redactSensitiveFinding(migrated) : migrated
     if (!finding.paneId || finding.paneSnapshot) return finding
     const pane = panes.get(finding.paneId)
     return { ...finding, paneSnapshot: {
@@ -180,13 +184,15 @@ function validFolders(folders: WorkspaceFolder[]): boolean {
 const nestedStateSchema = globalSchema.extend({
   workspaces: z.array(savedWorkspaceSchema).min(1), folders: z.array(folderSchema),
   findings: z.array(z.union([elementFindingSchema, generalFindingSchema])),
-  activeWorkspaceId: paneId
+  activeWorkspaceId: paneId,
+  activityCursor: agentCursorSchema.optional(), agentSeen: agentCursorSchema.optional()
 }).superRefine((state, ctx) => {
   const workspaceIds = new Set(state.workspaces.map(item => item.id))
   const folders = new Set(state.folders.map(item => item.id))
   const paneOwners = new Map<string, string>()
   const linkIds = new Set<string>()
   const findingIds = new Set<string>()
+  const sequences = new Set<number>()
   const invalid = (message: string): void => ctx.addIssue({ code: 'custom', message })
   if (workspaceIds.size !== state.workspaces.length || !workspaceIds.has(state.activeWorkspaceId))
     invalid('Invalid workspace IDs or active workspace.')
@@ -210,7 +216,17 @@ const nestedStateSchema = globalSchema.extend({
     // Removed panes are valid; their capture snapshot stays with the finding.
     if (paneOwner && paneOwner !== finding.workspaceId) invalid('Finding refers to a pane in a different workspace.')
     if (finding.paneSnapshot && finding.paneSnapshot.id !== finding.paneId) invalid('Finding pane snapshot does not match its pane.')
+    if ((finding.takenBy || finding.resolution) && (!(finding.sentAt || finding.exportedAt) || (finding.takenBy && finding.resolution)))
+      invalid('Invalid agent finding state.')
+    let previous = 0
+    for (const event of finding.history ?? []) {
+      if (sequences.has(event.sequence) || event.sequence <= previous || event.sequence > (state.activityCursor ?? 0))
+        invalid('Invalid finding event sequence.')
+      sequences.add(event.sequence)
+      previous = event.sequence
+    }
   }
+  if ((state.agentSeen ?? 0) > (state.activityCursor ?? 0)) invalid('Invalid activity cursor.')
 }).transform(finishState)
 
 const legacyStateSchema = globalSchema.extend({

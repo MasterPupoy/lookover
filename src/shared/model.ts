@@ -1,4 +1,5 @@
 import type { Tiling } from './tiling'
+import type { AgentCommand, AgentConfig, AgentStatus, FindingAgentFields, NoteConflictChoice, ReviewerFindingAction } from './agent-types'
 
 export const roleColours = ['#82bdff', '#ffb37a', '#c9b3ff', '#7fdcaa', '#ff9fc6', '#f2d675'] as const
 export type RoleColour = typeof roleColours[number]
@@ -58,7 +59,7 @@ export interface FindingFilter {
   kind: 'element' | 'general' | 'all'
   query: string
 }
-interface FindingBase {
+interface FindingBase extends FindingAgentFields {
   id: string
   workspaceId: string | null
   note: string
@@ -72,6 +73,7 @@ export interface ElementFinding extends Selection, FindingBase {
   paneId: string
   role: string
   screenshot: string
+  agentSafeScreenshot?: true
 }
 export interface GeneralFinding extends FindingBase {
   kind: 'general'
@@ -104,6 +106,8 @@ export interface AppState {
   folders: WorkspaceFolder[]
   activeWorkspaceId: string
   liveWorkspaceIds: string[]
+  activityCursor?: number
+  agentSeen?: number
 }
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
@@ -111,6 +115,7 @@ export type ReviewEvent =
   | { kind: 'toggleChrome'; key: Exclude<keyof ChromeState, 'workspaceChord'> }
   | { kind: 'workspaceMode'; active: boolean; paneId?: string }
   | { kind: 'workspaceKey'; key: string }
+  | { kind: 'agents'; status: AgentStatus }
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
@@ -125,7 +130,12 @@ export interface ReviewAPI {
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
   capture(paneId: string, guestId: number, selection: Selection): Promise<AppState>
-  editFinding(id: string, note: string, scope?: FindingScope): Promise<AppState>
+  editFinding(id: string, note: string, scope?: FindingScope, conflict?: NoteConflictChoice): Promise<AppState>
+  reviewFinding(id: string, action: ReviewerFindingAction, sequence?: number): Promise<AppState>
+  openAgentLink(link: string): Promise<void>
+  agentStatus(): Promise<AgentStatus>
+  agentConfig(): Promise<AgentConfig>
+  agentCommand(command: AgentCommand): Promise<AgentStatus>
   addGeneralNote(note: string, paneId?: string): Promise<AppState>
   deleteFinding(id: string, scope?: FindingScope): Promise<AppState>
   archiveFindings(ids: string[], scope?: FindingScope): Promise<AppState>

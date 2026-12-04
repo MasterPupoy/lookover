@@ -1,3 +1,4 @@
+import { findingStage } from './agent-findings'
 import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
 import { defaultWorkspaceChord } from './workspace'
@@ -101,6 +102,10 @@ export function redactSensitiveFinding(finding: ElementFinding): ElementFinding 
     workspaceId: finding.workspaceId, note: finding.note, screenshot: finding.screenshot,
     ...(finding.paneSnapshot ? { paneSnapshot: finding.paneSnapshot } : {}),
     ...(finding.exportedAt ? { exportedAt: finding.exportedAt } : {}),
+    ...(finding.sentAt ? { sentAt: finding.sentAt } : {}),
+    ...(finding.takenBy ? { takenBy: finding.takenBy } : {}),
+    ...(finding.resolution ? { resolution: finding.resolution } : {}),
+    ...(finding.history ? { history: finding.history } : {}),
     ...(finding.archivedAt ? { archivedAt: finding.archivedAt } : {})
   }
 }
@@ -115,6 +120,7 @@ export function prepareExport(findings: Finding[], panes: Pane[]): { findings: F
   const records = findings.map(original => {
     const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
     const { paneSnapshot, ...record } = finding
+    if (record.kind === 'element') delete record.agentSafeScreenshot
     if (finding.paneId) {
       const live = panes.find(pane => pane.id === finding.paneId)
       const snapshot: PaneSnapshot = live ? { id: live.id, label: live.label, context: live.context }
@@ -138,13 +144,13 @@ export function findingsByIds(findings: Finding[], ids: string[]): Finding[] {
 }
 
 export function findingsToSend(findings: Finding[], ids?: string[]): Finding[] {
-  return ids?.length ? findingsByIds(findings, ids) : findings.filter(finding => !finding.exportedAt && !finding.archivedAt)
+  return ids?.length ? findingsByIds(findings, ids) : findings.filter(finding => findingStage(finding) === 'unsent' && !finding.archivedAt)
 }
 
 export function matchesFinding(finding: Finding, filter: FindingFilter): boolean {
   if (filter.archive === 'active' && finding.archivedAt || filter.archive === 'archived' && !finding.archivedAt) return false
   if (filter.paneId !== undefined && finding.paneId !== filter.paneId) return false
-  if (filter.status === 'unsent' && finding.exportedAt || filter.status === 'sent' && !finding.exportedAt) return false
+  if (filter.status !== 'all' && (findingStage(finding) === 'unsent') !== (filter.status === 'unsent')) return false
   if (filter.kind !== 'all' && finding.kind !== filter.kind) return false
   const query = filter.query.trim().toLowerCase()
   if (!query) return true
