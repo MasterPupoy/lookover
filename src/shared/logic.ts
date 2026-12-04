@@ -1,5 +1,5 @@
 import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection } from './model'
-import { emptyTiling } from './tiling'
+import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
 import { defaultWorkspaceChord } from './workspace'
 
 export const defaultSensitivePaths = [
@@ -12,11 +12,15 @@ export function nextRoleColour(colours: readonly RoleColour[]): RoleColour {
   return roleColours.find(colour => !colours.includes(colour)) ?? roleColours[colours.length % roleColours.length]
 }
 
-export function pageUrl(value: string): string {
+function httpUrl(value: string): URL {
   const url = new URL(value)
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Use an HTTP(S) URL without embedded credentials.')
-  return url.href
+  return url
+}
+
+export function pageUrl(value: string): string {
+  return httpUrl(value).href
 }
 
 // Entries match whole path segments (and descendants), anywhere in the path.
@@ -30,6 +34,19 @@ export function isSensitive(url: string, paths: string[]): boolean {
     return wanted.length > 0 && segments.some((_, index) =>
       wanted.every((part, offset) => segments[index + offset] === part))
   })
+}
+
+// An observed URL is never a user-configured Start URL. Drop query/hash and
+// do not remember credential or sensitive-path navigation for resume.
+export function safeResumeUrl(value: string, paths: string[]): string | undefined {
+  if (value.length > 8192) return undefined
+  try {
+    const url = httpUrl(value)
+    if (isSensitive(url.href, paths)) return undefined
+    url.search = ''
+    url.hash = ''
+    return url.href.length <= 8192 ? url.href : undefined
+  } catch { return undefined }
 }
 
 export interface SelectorPart {
@@ -81,7 +98,7 @@ export function redactSensitiveFinding(finding: ElementFinding): ElementFinding 
   if (finding.screenshot !== 'skipped: sensitive path') return finding
   return {
     ...minimalSelection(finding), kind: 'element', id: finding.id, paneId: finding.paneId, role: finding.role,
-    note: finding.note, screenshot: finding.screenshot,
+    workspaceId: finding.workspaceId, note: finding.note, screenshot: finding.screenshot,
     ...(finding.paneSnapshot ? { paneSnapshot: finding.paneSnapshot } : {}),
     ...(finding.exportedAt ? { exportedAt: finding.exportedAt } : {}),
     ...(finding.archivedAt ? { archivedAt: finding.archivedAt } : {})
@@ -135,9 +152,10 @@ export function matchesFinding(finding: Finding, filter: FindingFilter): boolean
   return content.some(value => value?.toLowerCase().includes(query))
 }
 
-export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = []): string {
+export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string): string {
   const paneSection = panes.length ? `## Panes\n\n\`\`\`json\n${JSON.stringify(panes, null, 2).replace(/`/g, '\\u0060')}\n\`\`\`\n\n` : ''
-  return `# Review findings\n\nPrepared: ${preparedAt}\n\n${paneSection}## Findings\n\n` + findings.map((finding, index) => {
+  const scope = scopeLabel ? `Scope: ${scopeLabel.replace(/[\r\n]/g, ' ')}\n\n` : ''
+  return `# Review findings\n\nPrepared: ${preparedAt}\n\n${scope}${paneSection}## Findings\n\n` + findings.map((finding, index) => {
     if (finding.kind === 'element') {
       finding = redactSensitiveFinding(finding)
       if (screenshotDirectory && !finding.screenshot.startsWith('skipped:'))
@@ -156,14 +174,16 @@ export function copyPane(source: Pane, panes: Pane[], id: string, startUrl: stri
     const ending = ` ${suffix++}`
     label = source.label.slice(0, 120 - ending.length) + ending
   } while (panes.some(pane => pane.label === label))
-  return { ...source, id, label, startUrl }
+  const { wakeUrl: _wakeUrl, ...settings } = source
+  return { ...settings, id, label, startUrl }
 }
 
 export function initialState(): AppState {
+  const first = blankWorkspace(DEFAULT_WORKSPACE_ID)
   return {
-    revision: 0, panes: [], findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
+    revision: 0, panes: first.panes, findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
     chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false,
       workspaceShortcuts: false, workspaceChord: defaultWorkspaceChord, pickByLetter: false },
-    tiling: emptyTiling()
+    tiling: first.tiling, workspaces: [first], folders: [], activeWorkspaceId: first.id, liveWorkspaceIds: [first.id]
   }
 }

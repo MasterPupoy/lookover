@@ -1,22 +1,31 @@
 import { z } from 'zod'
-import { nextRoleColour, pageUrl, redactSensitiveFinding } from './logic'
-import { roleColours } from './model'
+import { nextRoleColour, pageUrl, redactSensitiveFinding, safeResumeUrl } from './logic'
+import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
+import { roleColours, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
 import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
 
-const url = z.string().max(8192).transform(value => pageUrl(value))
+const url = z.string().max(8192).transform((value, ctx) => {
+  try { return pageUrl(value) } catch {
+    ctx.addIssue({ code: 'custom', message: 'Use an HTTP(S) URL without embedded credentials.' })
+    return z.NEVER
+  }
+})
 const paneId = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/)
+const name = z.string().trim().min(1).max(120)
 const legacyPanesSchema = z.array(z.object({
   id: paneId,
   label: z.string().max(120).transform(value => value.trim() || 'Unlabelled'),
   startUrl: url,
+  wakeUrl: z.string().max(8192).optional(),
   colour: z.enum(roleColours).optional(),
   session: paneId.optional(),
   hidden: z.boolean().default(false),
   width: z.union([z.literal('fill'), z.number().int().min(240).max(3840)]).default('fill'),
   context: z.string().max(20000).default('')
 }).transform(pane => ({ ...pane, session: pane.session ?? pane.id })))
-  .max(16).refine(panes => new Set(panes.map(pane => pane.id)).size === panes.length, 'Duplicate pane IDs.')
+  .max(LIVE_PANE_LIMIT, `The ${LIVE_PANE_LIMIT}-pane limit is reached.`)
+  .refine(panes => new Set(panes.map(pane => pane.id)).size === panes.length, 'Duplicate pane IDs.')
   .transform(panes => {
     const used = panes.flatMap(pane => pane.colour ? [pane.colour] : [])
     return panes.map(pane => {
@@ -47,14 +56,16 @@ const findingBase = {
   archivedAt: z.iso.datetime().optional(),
   paneSnapshot: z.object({ id: paneId, label: z.string().max(120), context: z.string().max(20000) }).optional()
 }
-export const elementFindingSchema = selectionSchema.extend({
+const legacyElementFinding = selectionSchema.extend({
   ...findingBase, kind: z.literal('element').default('element'),
   paneId, role: z.string().max(120),
   screenshot: z.string().regex(/^(?:[a-f0-9-]{36}\.png|skipped: sensitive path)$/)
-}).transform(redactSensitiveFinding)
-export const generalFindingSchema = z.object({
+})
+const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()
 }).strict()
+const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable() })
+const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable() })
 export const chromeSchema = z.object({
   sidebarHidden: z.boolean().default(false),
   topBarHidden: z.boolean().default(false),
@@ -74,12 +85,12 @@ function tileSchema(depth: number): z.ZodType<Tile> {
   })])
 }
 const tilingSchema = z.object({
-  root: tileSchema(15).nullable(), current: paneId.nullable(), maximised: paneId.nullable()
+  root: tileSchema(LIVE_PANE_LIMIT - 1).nullable(), current: paneId.nullable(), maximised: paneId.nullable()
 })
 
 function validTiling(tiling: Tiling, panes: { id: string }[]): boolean {
   const ids = tileIds(tiling.root)
-  return ids.length <= 16 && new Set(ids).size === ids.length &&
+  return ids.length <= LIVE_PANE_LIMIT && new Set(ids).size === ids.length &&
     ids.every(id => panes.some(pane => pane.id === id)) &&
     (ids.length ? tiling.current !== null && ids.includes(tiling.current) : tiling.current === null) &&
     (tiling.maximised === null || tiling.maximised === tiling.current)
@@ -92,28 +103,136 @@ export function parseTiling(value: unknown, panes: { id: string }[]): Tiling {
 }
 
 export const workspaceSizeSchema = z.number().int().min(0).max(65535)
-export const stateSchema = z.object({
-  revision: z.number().int().nonnegative().default(0),
-  panes: legacyPanesSchema,
+const linkSchema = z.object({ id: paneId, label: name, url })
+const folderSchema = z.object({ id: paneId, name, parentId: paneId.nullable() })
+const savedWorkspaceSchema = z.object({
+  id: paneId, name, folderId: paneId.nullable(), panes: panesSchema, tiling: tilingSchema,
+  lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema)
+}).refine(item => validTiling(item.tiling, item.panes), 'Invalid pane layout.')
+
+export const findingScopeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('workspace'), id: paneId }),
+  z.strictObject({ kind: z.literal('folder'), id: paneId }),
+  z.strictObject({ kind: z.literal('all') }),
+  z.strictObject({ kind: z.literal('unfiled') })
+]).optional()
+
+export const workspaceCommandSchema: z.ZodType<WorkspaceCommand> = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('open'), id: paneId, sleepIds: z.array(paneId).refine(ids => new Set(ids).size === ids.length, 'Duplicate workspace IDs.').optional() }),
+  z.strictObject({ kind: z.literal('create'), name, folderId: paneId.nullable(), fromCurrent: z.boolean().optional(),
+    includeUnsent: z.boolean().optional(), useCurrentUrls: z.boolean().optional() }),
+  z.strictObject({ kind: z.literal('rename'), id: paneId, name }),
+  z.strictObject({ kind: z.literal('duplicate'), id: paneId, name }),
+  z.strictObject({ kind: z.literal('move'), id: paneId, folderId: paneId.nullable() }),
+  z.strictObject({ kind: z.literal('folder'), name, parentId: paneId.nullable() }),
+  z.strictObject({ kind: z.literal('duplicateFolder'), id: paneId, name }),
+  z.strictObject({ kind: z.literal('sleep'), id: paneId }),
+  z.strictObject({ kind: z.literal('delete'), id: paneId, keepNotes: z.boolean() }),
+  z.strictObject({ kind: z.literal('saveLink'), label: name, url }),
+  z.strictObject({ kind: z.literal('deleteLink'), id: paneId })
+])
+
+const globalSchema = z.object({
+  revision: z.number().int().nonnegative().default(0), sensitivePaths: pathsSchema,
+  lastExport: z.string().nullable(), chrome: chromeSchema.prefault({})
+})
+
+function finishState(state: Omit<AppState, 'panes' | 'tiling' | 'liveWorkspaceIds'>): AppState {
+  const panes = new Map<string, Pane>()
+  const workspaces = state.workspaces.map(item => ({
+    ...item,
+    panes: item.panes.map(pane => {
+      const { wakeUrl, ...settings } = pane
+      const safe = wakeUrl && safeResumeUrl(wakeUrl, state.sensitivePaths)
+      const result = safe ? { ...settings, wakeUrl: safe } : settings
+      panes.set(result.id, result)
+      return result
+    })
+  }))
+  const findings = state.findings.map(original => {
+    const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
+    if (!finding.paneId || finding.paneSnapshot) return finding
+    const pane = panes.get(finding.paneId)
+    return { ...finding, paneSnapshot: {
+      id: finding.paneId, label: pane?.label ?? finding.role ?? 'Removed pane', context: pane?.context ?? ''
+    } }
+  })
+  return projectWorkspace({ ...state, workspaces, findings }, [state.activeWorkspaceId])
+}
+
+function validFolders(folders: WorkspaceFolder[]): boolean {
+  const parents = new Map(folders.map(folder => [folder.id, folder.parentId]))
+  if (parents.size !== folders.length) return false
+  const resolved = new Set<string>()
+  for (const { id } of folders) {
+    const ancestors = new Set<string>()
+    let current: string | null = id
+    while (current !== null && !resolved.has(current)) {
+      if (ancestors.has(current) || !parents.has(current)) return false
+      ancestors.add(current)
+      current = parents.get(current)!
+    }
+    for (const ancestor of ancestors) resolved.add(ancestor)
+  }
+  return true
+}
+
+const nestedStateSchema = globalSchema.extend({
+  workspaces: z.array(savedWorkspaceSchema).min(1), folders: z.array(folderSchema),
   findings: z.array(z.union([elementFindingSchema, generalFindingSchema])),
-  sensitivePaths: pathsSchema, lastExport: z.string().nullable(),
-  chrome: chromeSchema.prefault({}),
+  activeWorkspaceId: paneId
+}).superRefine((state, ctx) => {
+  const workspaceIds = new Set(state.workspaces.map(item => item.id))
+  const folders = new Set(state.folders.map(item => item.id))
+  const paneOwners = new Map<string, string>()
+  const linkIds = new Set<string>()
+  const findingIds = new Set<string>()
+  const invalid = (message: string): void => ctx.addIssue({ code: 'custom', message })
+  if (workspaceIds.size !== state.workspaces.length || !workspaceIds.has(state.activeWorkspaceId))
+    invalid('Invalid workspace IDs or active workspace.')
+  if (!validFolders(state.folders)) invalid('Invalid folder IDs or ancestry.')
+  for (const item of state.workspaces) {
+    if (item.folderId !== null && !folders.has(item.folderId)) invalid('Workspace refers to a missing folder.')
+    for (const pane of item.panes) {
+      if (paneOwners.has(pane.id)) invalid('Duplicate pane IDs across workspaces.')
+      paneOwners.set(pane.id, item.id)
+    }
+    for (const link of item.links) {
+      if (linkIds.has(link.id)) invalid('Duplicate saved link IDs.')
+      linkIds.add(link.id)
+    }
+  }
+  for (const finding of state.findings) {
+    if (findingIds.has(finding.id)) invalid('Duplicate finding IDs.')
+    findingIds.add(finding.id)
+    if (finding.workspaceId !== null && !workspaceIds.has(finding.workspaceId)) invalid('Finding refers to a missing workspace.')
+    const paneOwner = finding.paneId ? paneOwners.get(finding.paneId) : undefined
+    // Removed panes are valid; their capture snapshot stays with the finding.
+    if (paneOwner && paneOwner !== finding.workspaceId) invalid('Finding refers to a pane in a different workspace.')
+    if (finding.paneSnapshot && finding.paneSnapshot.id !== finding.paneId) invalid('Finding pane snapshot does not match its pane.')
+  }
+}).transform(finishState)
+
+const legacyStateSchema = globalSchema.extend({
+  workspaces: z.never().optional(), folders: z.never().optional(), activeWorkspaceId: z.never().optional(),
+  panes: legacyPanesSchema,
+  findings: z.array(z.union([legacyElementFinding, legacyGeneralFinding]))
+    .refine(findings => new Set(findings.map(finding => finding.id)).size === findings.length, 'Duplicate finding IDs.')
+    .refine(findings => findings.every(finding => !finding.paneSnapshot || finding.paneSnapshot.id === finding.paneId),
+      'Finding pane snapshot does not match its pane.'),
   tiling: tilingSchema.optional(),
   layout: z.enum(['columns', 'grid', 'focus']).default('columns'),
   focusPaneId: paneId.nullable().default(null)
 }).refine(state => !state.tiling || validTiling(state.tiling, state.panes), 'Invalid pane layout.')
-  .transform(({ layout, focusPaneId, tiling, ...state }) => ({
-  ...state,
-  panes: state.panes.map(({ hidden: _hidden, ...pane }) => pane),
-  tiling: tiling ?? migrateTiling(layout, state.panes, focusPaneId),
-  findings: state.findings.map(finding => {
-    if (!finding.paneId || finding.paneSnapshot) return finding
-    const pane = state.panes.find(pane => pane.id === finding.paneId)
-    return {
-      ...finding,
-      paneSnapshot: {
-        id: finding.paneId, label: pane?.label ?? finding.role ?? 'Removed pane', context: pane?.context ?? ''
-      }
+  .transform(({ panes, tiling, layout, focusPaneId, findings, revision, chrome, lastExport, sensitivePaths }) => {
+    const first = {
+      ...blankWorkspace(DEFAULT_WORKSPACE_ID),
+      panes: panes.map(({ hidden: _hidden, ...pane }) => pane),
+      tiling: tiling ?? migrateTiling(layout, panes, focusPaneId)
     }
+    const moved: Finding[] = findings.map(finding => ({ ...finding, workspaceId: first.id }))
+    return finishState({ revision, chrome, lastExport, sensitivePaths,
+      findings: moved, workspaces: [first], folders: [], activeWorkspaceId: first.id })
   })
-}))
+
+export const stateSchema = z.union([nestedStateSchema, legacyStateSchema])

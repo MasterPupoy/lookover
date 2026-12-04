@@ -69,7 +69,8 @@ test('overflow parks without discarding the saved tree, and go-to replaces the c
 })
 
 test('migrates old pane order, hidden state, focus, sessions and viewport widths without legacy fields', () => {
-  const { tiling: _tiling, ...initial } = initialState()
+  const { tiling: _tiling, workspaces: _workspaces, folders: _folders, activeWorkspaceId: _active,
+    liveWorkspaceIds: _live, ...initial } = initialState()
   const panes = ['a', 'b', 'c', 'd'].map((id, i) => ({
     id, label: id, startUrl: 'https://app.example.test/', session: i === 2 ? 'shared' : id,
     hidden: i === 1, width: i === 0 ? 390 : 'fill'

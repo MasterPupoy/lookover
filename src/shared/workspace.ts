@@ -10,7 +10,8 @@ export function validWorkspaceChord(value: string): boolean {
 export const workspaceKeyGroups = [
   ['Move around', [
     [['h', 'j', 'k', 'l'], 'Focus left, down, up, right'], [['←', '↓', '↑', '→'], 'Same, with arrows'],
-    [['1–9'], 'Focus by chip order'], [['g', 'letter'], 'Go to a pane, including parked panes'], [['`'], 'Previous pane']
+    [['1–9'], 'Focus by chip order'], [['g', 'letter'], 'Go to a pane, including parked panes'], [['`'], 'Previous pane'],
+    [['Space'], 'Open the workspace switcher']
   ]],
   ['Arrange', [
     [['v'], 'Split right'], [['s'], 'Split below'], [['H', 'J', 'K', 'L'], 'Move left, down, up, right'],
@@ -31,5 +32,5 @@ export const workspaceKeyGroups = [
 export const guestWorkspaceKeys = new Set<string>([
   ...workspaceKeyGroups.flatMap(([, rows]) => rows.flatMap(([keys]) => [...keys])),
   ...'abcdefghijklmnopqrstuvwxyz0123456789', '`',
-  'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape'
+  'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape', ' '
 ])

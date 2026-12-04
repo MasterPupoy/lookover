@@ -3,9 +3,10 @@ import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/pr
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName, sensitivePageUrl } from '../shared/logic'
-import { chromeShortcuts, type AppState, type ElementFinding, type ExportPane, type Finding, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
-import { batchIdsSchema, chromeSchema, panesSchema, parseTiling, pathsSchema, selectionSchema, stateSchema, workspaceSizeSchema } from '../shared/schema'
+import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, livePaneCount, replaceActiveLayout, requirePaneBudget, storedState } from '../shared/library'
+import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl } from '../shared/logic'
+import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
+import { batchIdsSchema, chromeSchema, findingScopeSchema, panesSchema, parseTiling, pathsSchema, selectionSchema, stateSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
 import { addTile, retainTiles } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
 import { productName } from '../../package.json'
@@ -26,6 +27,7 @@ let forwardingChordTo: Electron.WebContents | undefined
 const mac = process.platform === 'darwin'
 const guestPreload = resolve(import.meta.dirname, '../preload/guest.cjs')
 const guests = new Map<number, string>()
+const observedSafeUrls = new Map<number, string>()
 interface GuestAttachment {
   promise: Promise<string>
   resolve(paneId: string): void
@@ -45,7 +47,7 @@ function text(value: unknown, max: number): string {
 }
 async function persist(nextState: AppState): Promise<AppState> {
   nextState = { ...nextState, revision: Math.max(nextState.revision, state?.revision ?? -1) + 1 }
-  await writeFile(`${store}.tmp`, JSON.stringify(nextState, null, 2), { mode: 0o600 })
+  await writeFile(`${store}.tmp`, JSON.stringify(storedState(nextState), null, 2), { mode: 0o600 })
   await rename(`${store}.tmp`, store)
   state = nextState
   return state
@@ -69,6 +71,44 @@ function setWorkspaceMode(active: boolean, paneId?: string): void {
   notify({ kind: 'workspaceMode', active: workspaceMode, paneId })
 }
 
+function livePane(paneId: unknown) {
+  for (const item of state.workspaces) {
+    if (!state.liveWorkspaceIds.includes(item.id)) continue
+    const pane = item.panes.find(pane => pane.id === paneId)
+    if (pane) return pane
+  }
+}
+
+function guestForPane(paneId: string): Electron.WebContents | undefined {
+  for (const [guestId, id] of guests) {
+    if (id === paneId) return webContents.fromId(guestId) ?? undefined
+  }
+}
+
+function currentSafeUrl(paneId: string): string | undefined {
+  const guest = guestForPane(paneId)
+  if (!guest || guest.isDestroyed()) return undefined
+  const last = observedSafeUrls.get(guest.id)
+  return safeResumeUrl(guest.getURL(), state.sensitivePaths)
+    ?? (last && safeResumeUrl(last, state.sensitivePaths))
+}
+
+async function closeInactiveGuests(): Promise<void> {
+  let closing: Promise<void>[] | undefined
+  for (const [guestId, paneId] of guests) {
+    if (livePane(paneId)) continue
+    const guest = webContents.fromId(guestId)
+    if (!guest || guest.isDestroyed()) continue
+    const { promise, resolve } = Promise.withResolvers<void>()
+    guest.once('destroyed', () => resolve())
+    if (closing) closing.push(promise)
+    else closing = [promise]
+    guest.close({ waitForBeforeUnload: false })
+  }
+  // Let closing guests release their slots before the shell mounts the new workspace.
+  if (closing) await Promise.all(closing)
+}
+
 function bindShortcuts(contents: Electron.WebContents, guest = false): void {
   const consumed = new Set<string>()
   contents.on('before-input-event', (event, input) => {
@@ -83,6 +123,7 @@ function bindShortcuts(contents: Electron.WebContents, guest = false): void {
     if (!guest && recordingChord) return
     const prevent = (): void => { consumed.add(input.code); event.preventDefault() }
     const paneId = guest ? guests.get(contents.id) : undefined
+    if (guest && (!paneId || !state.panes.some(pane => pane.id === paneId))) return
     const key = input.key.toLowerCase()
     if (!input.isComposing) {
       const primary = mac ? input.meta && !input.control : input.control && !input.meta
@@ -93,8 +134,7 @@ function bindShortcuts(contents: Electron.WebContents, guest = false): void {
         if (chord && workspaceMode) {
           setWorkspaceMode(false, paneId)
           if (guest) return
-          const targetId = [...guests].find(([, id]) => id === state.tiling.current)?.[0]
-          const target = targetId === undefined ? undefined : webContents.fromId(targetId)
+          const target = state.tiling.current ? guestForPane(state.tiling.current) : undefined
           if (target) {
             const modifiers: Electron.KeyboardInputEvent['modifiers'] = [mac ? 'meta' : 'control']
             if (input.shift) modifiers.push('shift')
@@ -120,7 +160,8 @@ function bindShortcuts(contents: Electron.WebContents, guest = false): void {
   if (guest) contents.on('before-mouse-event', (_, input) => {
     if (input.type !== 'mouseDown') return
     const paneId = guests.get(contents.id)
-    if (workspaceMode || (paneId && paneId !== state.tiling.current)) setWorkspaceMode(false, paneId)
+    if (!paneId || !state.panes.some(pane => pane.id === paneId)) return
+    if (workspaceMode || paneId !== state.tiling.current) setWorkspaceMode(false, paneId)
   })
 }
 
@@ -135,18 +176,17 @@ async function openLink(rawPaneId: unknown, rawUrl: unknown, rawAction: unknown)
     return state
   }
   if (action === 'here') {
-    const id = [...guests].find(([, paneId]) => paneId === source.id)?.[0]
-    const guest = id === undefined ? undefined : webContents.fromId(id)
+    const guest = guestForPane(source.id)
     if (!guest) throw new Error('Source page is no longer available.')
     await guest.loadURL(url)
     return state
   }
-  if (state.panes.length >= 16) throw new Error('The 16-pane limit is reached. Remove a pane before opening another.')
+  requirePaneBudget(livePaneCount(state.workspaces, state.liveWorkspaceIds) + 1)
   const pane = copyPane(source, state.panes, randomUUID(), url)
   const index = state.panes.indexOf(source)
   const panes = [...state.panes.slice(0, index + 1), pane, ...state.panes.slice(index + 1)]
   const tiling = addTile(state.tiling, workspace, pane.id, source.id)
-  const next = await persist({ ...state, panes, tiling })
+  const next = await persist(replaceActiveLayout(state, panes, tiling))
   notify({ kind: 'state', state: next })
   return next
 }
@@ -154,7 +194,12 @@ async function openLink(rawPaneId: unknown, rawUrl: unknown, rawAction: unknown)
 function openGuestLink(guest: Electron.WebContents, url: string, action: LinkAction): void {
   const attachment = attachments.get(guest.id)
   if (!attachment) return
-  void attachment.promise.then(paneId => serial(() => openLink(paneId, url, action))).catch(showFailure)
+  void attachment.promise.then(paneId => serial(() => {
+    if (guest.isDestroyed() || guests.get(guest.id) !== paneId) throw new Error('Source pane was closed.')
+    if (!state.panes.some(pane => pane.id === paneId))
+      throw new Error('Switch to the source workspace before opening links from its panes.')
+    return openLink(paneId, url, action)
+  })).catch(showFailure)
 }
 
 async function geometryMatches(guest: Electron.WebContents, selection: Selection): Promise<boolean> {
@@ -190,7 +235,7 @@ async function capture(rawPaneId: unknown, rawGuestId: unknown, raw: unknown): P
     await writeFile(join(captureDir, screenshot), image.toPNG(), { mode: 0o600 })
   }
   const finding: ElementFinding = {
-    ...selection, kind: 'element', timestamp: new Date().toISOString(), id, paneId: pane.id,
+    ...selection, kind: 'element', workspaceId: state.activeWorkspaceId, timestamp: new Date().toISOString(), id, paneId: pane.id,
     role: pane.label, note: '', screenshot, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context }
   }
   try {
@@ -200,10 +245,18 @@ async function capture(rawPaneId: unknown, rawGuestId: unknown, raw: unknown): P
     throw error
   }
 }
-function selectedFindings(rawIds: unknown): Finding[] {
+function findingScope(rawScope: unknown): FindingScope {
+  const scope = findingScopeSchema.parse(rawScope) ?? { kind: 'workspace', id: state.activeWorkspaceId }
+  if (scope.kind === 'workspace' && !state.workspaces.some(item => item.id === scope.id))
+    throw new Error('Workspace no longer exists.')
+  if (scope.kind === 'folder' && !state.folders.some(item => item.id === scope.id))
+    throw new Error('Folder no longer exists.')
+  return scope
+}
+function selectedFindings(rawIds: unknown, rawScope: unknown): Finding[] {
   const ids = batchIdsSchema.parse(rawIds)
   if (!ids?.length) throw new Error('Select at least one finding.')
-  return findingsByIds(state.findings, ids)
+  return findingsByIds(inScope(state, findingScope(rawScope)), ids)
 }
 async function setArchived(selected: Finding[], archived: boolean): Promise<AppState> {
   const ids = new Set(selected.filter(finding => archived ? !finding.archivedAt : !!finding.archivedAt).map(finding => finding.id))
@@ -219,22 +272,33 @@ async function setArchived(selected: Finding[], archived: boolean): Promise<AppS
     })
   })
 }
-async function deleteArchived(rawIds: unknown): Promise<AppState> {
-  const selected = selectedFindings(rawIds)
-  if (selected.some(finding => !finding.archivedAt)) throw new Error('Only archived findings can be permanently deleted.')
-  const ids = new Set(selected.map(finding => finding.id))
-  await persist({ ...state, findings: state.findings.filter(finding => !ids.has(finding.id)) })
+async function removeCaptures(selected: Finding[]): Promise<void> {
+  let failure: unknown
   for (const finding of selected) {
     if (finding.kind !== 'element' || finding.screenshot.startsWith('skipped:')) continue
     try { await unlink(join(captureDir, finding.screenshot)) } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') continue
-      throw new Error(`Finding deleted, but capture PNG cleanup failed: ${error instanceof Error ? error.message : 'Unknown file error'}`, { cause: error })
+      failure ??= error
     }
   }
+  if (failure !== undefined) {
+    notify({ kind: 'state', state })
+    throw new Error(`Finding deleted, but capture PNG cleanup failed: ${failure instanceof Error ? failure.message : 'Unknown file error'}`, { cause: failure })
+  }
+}
+async function deleteArchived(rawIds: unknown, rawScope: unknown): Promise<AppState> {
+  const selected = selectedFindings(rawIds, rawScope)
+  if (selected.some(finding => !finding.archivedAt)) throw new Error('Only archived findings can be permanently deleted.')
+  const ids = new Set(selected.map(finding => finding.id))
+  await persist({ ...state, findings: state.findings.filter(finding => !ids.has(finding.id)) })
+  await removeCaptures(selected)
   return state
 }
-async function exportBatch(rawIds: unknown, copyForAgent = false): Promise<AppState> {
-  const selected = findingsToSend(state.findings, batchIdsSchema.parse(rawIds))
+
+async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = false): Promise<AppState> {
+  const scope = findingScope(rawScope)
+  const label = findingScopeLabel(state, scope)
+  const selected = findingsToSend(inScope(state, scope), batchIdsSchema.parse(rawIds))
   if (!selected.length) throw new Error('There are no unsent active findings.')
   const selectedIds = new Set(selected.map(finding => finding.id))
   const exportedAt = new Date().toISOString()
@@ -253,12 +317,11 @@ async function exportBatch(rawIds: unknown, copyForAgent = false): Promise<AppSt
     }
     findings.push(redactSensitiveFinding({ ...finding, screenshot, exportedAt }))
   }
-  const prepared = prepareExport(findings, state.panes)
-  const json = JSON.stringify({ schemaVersion: 2, exportedAt, ...prepared }, null, 2)
-  await writeFile(join(folder, 'findings.json'), json, { mode: 0o600 })
-  const source = JSON.parse(json) as { findings: Finding[]; panes: ExportPane[]; exportedAt: string }
-  await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes), { mode: 0o600 })
-  if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes))
+  const prepared = prepareExport(findings, state.workspaces.flatMap(item => item.panes))
+  const source = { schemaVersion: 2, exportedAt, scope: label, ...prepared }
+  await writeFile(join(folder, 'findings.json'), JSON.stringify(source, null, 2), { mode: 0o600 })
+  await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes, source.scope), { mode: 0o600 })
+  if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes, source.scope))
   return persist({
     ...state,
     findings: state.findings.map(finding => selectedIds.has(finding.id) ? { ...finding, exportedAt } : finding),
@@ -282,9 +345,10 @@ async function createWindow(): Promise<void> {
   bindShortcuts(window.webContents)
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', (event, preferences, params) => {
-    const pane = state.panes.find(item => `persist:${item.session}` === params.partition)
+    const allowed = state.workspaces.some(item => state.liveWorkspaceIds.includes(item.id) &&
+      item.panes.some(pane => `persist:${pane.session}` === params.partition))
     try { pageUrl(params.src) } catch { event.preventDefault(); return }
-    if (!pane) { event.preventDefault(); return }
+    if (!allowed) { event.preventDefault(); return }
     preferences.preload = guestPreload
     preferences.nodeIntegration = false
     preferences.contextIsolation = true
@@ -293,19 +357,28 @@ async function createWindow(): Promise<void> {
     preferences.webviewTag = false
   })
   window.webContents.on('did-attach-webview', (_, guest) => {
-    if (!state.panes.some(pane => guest.session === session.fromPartition(`persist:${pane.session}`))) { guest.close(); return }
+    const allowed = state.workspaces.some(item => state.liveWorkspaceIds.includes(item.id) &&
+      item.panes.some(pane => guest.session === session.fromPartition(`persist:${pane.session}`)))
+    if (!allowed || attachments.size >= LIVE_PANE_LIMIT) { guest.close(); return }
     const attachment = Promise.withResolvers<string>()
     attachments.set(guest.id, attachment)
     void attachment.promise.catch(() => undefined)
     guest.once('destroyed', () => {
       guests.delete(guest.id)
+      observedSafeUrls.delete(guest.id)
       attachments.delete(guest.id)
       attachment.reject(new Error('Source pane was closed.'))
     })
     bindShortcuts(guest, true)
     guest.setWindowOpenHandler(({ url }) => { openGuestLink(guest, url, 'pane'); return { action: 'deny' } })
+    const observe = (url: string): void => {
+      const safe = safeResumeUrl(url, state.sensitivePaths)
+      if (safe) observedSafeUrls.set(guest.id, safe)
+    }
+    guest.on('did-navigate', (_, url) => observe(url))
+    guest.on('did-navigate-in-page', (_, url, mainFrame) => { if (mainFrame) observe(url) })
     guest.on('context-menu', (_, params) => {
-      if (!params.linkURL) return
+      if (!params.linkURL || !state.panes.some(pane => pane.id === guests.get(guest.id))) return
       try { pageUrl(params.linkURL) } catch { return }
       Menu.buildFromTemplate([
         { label: 'Open in new pane', click: () => openGuestLink(guest, params.linkURL, 'pane') },
@@ -336,7 +409,7 @@ async function start(): Promise<void> {
   try {
     const stored: unknown = JSON.parse(await readFile(store, 'utf8'))
     const loaded = stateSchema.parse(stored)
-    if (JSON.stringify(loaded) !== JSON.stringify(stored)) await persist(loaded)
+    if (JSON.stringify(storedState(loaded)) !== JSON.stringify(stored)) await persist(loaded)
     else state = loaded
   }
   catch (error) {
@@ -357,11 +430,43 @@ async function start(): Promise<void> {
     notify({ kind: 'state', state })
     throw new Error('Panes changed in another action. Try again.')
   }
+  handle('review:change-workspace', async (value, revision) => {
+    requireRevision(revision)
+    const command = workspaceCommandSchema.parse(value)
+    if (command.kind === 'saveLink') {
+      const safe = safeResumeUrl(command.url, state.sensitivePaths)
+      if (!safe) throw new Error('Choose a non-sensitive HTTP(S) page for the saved link.')
+      command.url = safe
+    }
+    const next = applyWorkspaceCommand(state, command, { id: randomUUID, now: new Date().toISOString(), currentUrl: currentSafeUrl })
+    if (next === state) return state
+    const removed = command.kind === 'delete' && !command.keepNotes
+      ? state.findings.filter(finding => finding.workspaceId === command.id) : []
+    await persist(next)
+    await closeInactiveGuests()
+    await removeCaptures(removed)
+    return state
+  })
   handle('review:panes', async (value, revision, rawTiling) => {
     requireRevision(revision)
-    const panes = panesSchema.parse(value)
+    const existing = new Map(state.panes.map(pane => [pane.id, pane]))
+    const panes = panesSchema.parse(value).map(({ wakeUrl: _wakeUrl, ...pane }) => {
+      const old = existing.get(pane.id)
+      if (old) {
+        if (pane.session !== old.session) throw new Error('An existing pane cannot change its browser session.')
+        return old.startUrl === pane.startUrl && old.wakeUrl ? { ...pane, wakeUrl: old.wakeUrl } : pane
+      }
+      if (state.workspaces.some(item => item.id !== state.activeWorkspaceId && item.panes.some(item => item.id === pane.id)) ||
+        state.findings.some(finding => finding.paneId === pane.id))
+        throw new Error('This pane ID is already in use.')
+      if (pane.session !== pane.id && !state.panes.some(item => item.session === pane.session))
+        throw new Error('Shared sessions must belong to an existing pane.')
+      return pane
+    })
     const tiling = rawTiling === undefined ? retainTiles(state.tiling, panes.map(pane => pane.id)) : parseTiling(rawTiling, panes)
-    return persist({ ...state, panes, tiling })
+    await persist(replaceActiveLayout(state, panes, tiling))
+    await closeInactiveGuests()
+    return state
   })
   handle('review:chrome', async value => {
     const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
@@ -371,7 +476,7 @@ async function start(): Promise<void> {
   })
   handle('review:tiling', async (value, revision) => {
     requireRevision(revision)
-    return persist({ ...state, tiling: parseTiling(value, state.panes) })
+    return persist(replaceActiveLayout(state, state.panes, parseTiling(value, state.panes)))
   })
   handle('review:workspace-size', async (width, height) => {
     workspace = { ...workspace, width: workspaceSizeSchema.parse(width), height: workspaceSizeSchema.parse(height) }
@@ -385,20 +490,33 @@ async function start(): Promise<void> {
     recordingChord = active
   })
   handle('review:associate', async (paneId, guestId) => {
-    const pane = state.panes.find(pane => pane.id === paneId)
+    const pane = livePane(paneId)
     const guest = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
     const attachment = guest ? attachments.get(guest.id) : undefined
     if (!pane || !guest || !attachment || guest.session !== session.fromPartition(`persist:${pane.session}`) ||
-      (guests.has(guest.id) && guests.get(guest.id) !== pane.id))
+      (guests.has(guest.id) && guests.get(guest.id) !== pane.id) ||
+      [...guests].some(([id, mappedPane]) => id !== guest.id && mappedPane === pane.id))
       throw new Error('Guest does not belong to this pane.')
     guests.set(guest.id, pane.id)
     attachment.resolve(pane.id)
   })
   handle('review:open-link', openLink)
-  handle('review:sensitive', async value => persist({ ...state, sensitivePaths: pathsSchema.parse(value) }))
+  handle('review:sensitive', async value => {
+    const sensitivePaths = pathsSchema.parse(value)
+    const workspaces = state.workspaces.map(item => ({
+      ...item,
+      panes: item.panes.map(pane => {
+        if (!pane.wakeUrl || safeResumeUrl(pane.wakeUrl, sensitivePaths)) return pane
+        const { wakeUrl: _wakeUrl, ...settings } = pane
+        return settings
+      })
+    }))
+    const active = workspaces.find(item => item.id === state.activeWorkspaceId)!
+    return persist({ ...state, workspaces, panes: active.panes, sensitivePaths })
+  })
   handle('review:capture', capture)
-  handle('review:edit', async (id, note) => {
-    const finding = state.findings.find(item => item.id === id && !item.exportedAt && !item.archivedAt)
+  handle('review:edit', async (id, note, scope) => {
+    const finding = inScope(state, findingScope(scope)).find(item => item.id === id && !item.exportedAt && !item.archivedAt)
     if (!finding) throw new Error('Active unsent finding not found.')
     const noteText = text(note, 20000)
     return persist({ ...state, findings: state.findings.map(item => item === finding ? { ...item, note: noteText } : item) })
@@ -409,29 +527,32 @@ async function start(): Promise<void> {
     const pane = paneId === undefined ? undefined : state.panes.find(pane => pane.id === paneId)
     if (paneId !== undefined && !pane) throw new Error('Selected pane no longer exists.')
     const finding: Finding = {
-      kind: 'general', id: randomUUID(), timestamp: new Date().toISOString(), note: noteText,
+      kind: 'general', id: randomUUID(), workspaceId: state.activeWorkspaceId, timestamp: new Date().toISOString(), note: noteText,
       ...(pane ? { paneId: pane.id, role: pane.label, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context } } : {})
     }
     return persist({ ...state, findings: [...state.findings, finding] })
   })
-  handle('review:delete', async id => {
-    const finding = state.findings.find(item => item.id === id && !item.exportedAt && !item.archivedAt)
+  handle('review:delete', async (id, scope) => {
+    const finding = inScope(state, findingScope(scope)).find(item => item.id === id && !item.exportedAt && !item.archivedAt)
     if (!finding) throw new Error('Active unsent finding not found.')
     await persist({ ...state, findings: state.findings.filter(item => item !== finding) })
-    if (finding.kind === 'element' && !finding.screenshot.startsWith('skipped:')) await unlink(join(captureDir, finding.screenshot))
+    await removeCaptures([finding])
     return state
   })
-  handle('review:archive', async ids => setArchived(selectedFindings(ids), true))
-  handle('review:archive-all-sent', async () => setArchived(state.findings.filter(finding => finding.exportedAt && !finding.archivedAt), true))
-  handle('review:restore', async ids => setArchived(selectedFindings(ids), false))
+  handle('review:archive', async (ids, scope) => setArchived(selectedFindings(ids, scope), true))
+  handle('review:archive-all-sent', async scope =>
+    setArchived(inScope(state, findingScope(scope)).filter(finding => finding.exportedAt && !finding.archivedAt), true))
+  handle('review:restore', async (ids, scope) => setArchived(selectedFindings(ids, scope), false))
   handle('review:delete-archived', deleteArchived)
-  handle('review:export', async ids => exportBatch(ids))
-  handle('review:copy-agent', async ids => exportBatch(ids, true))
-  handle('review:copy-finding', async id => {
-    const finding = state.findings.find(finding => finding.id === id)
+  handle('review:export', async (ids, scope) => exportBatch(ids, scope))
+  handle('review:copy-agent', async (ids, scope) => exportBatch(ids, scope, true))
+  handle('review:copy-finding', async (id, rawScope) => {
+    const scope = findingScope(rawScope)
+    const finding = inScope(state, scope).find(finding => finding.id === id)
     if (!finding) throw new Error('Finding not found.')
-    const prepared = prepareExport([finding], state.panes)
-    clipboard.writeText(renderMarkdown(prepared.findings, new Date().toISOString(), captureDir, prepared.panes))
+    const owner = state.workspaces.find(item => item.id === finding.workspaceId)
+    const prepared = prepareExport([finding], owner?.panes ?? [])
+    clipboard.writeText(renderMarkdown(prepared.findings, new Date().toISOString(), captureDir, prepared.panes, findingScopeLabel(state, scope)))
   })
   handle('review:copy', async () => { if (state.lastExport) clipboard.writeText(state.lastExport) })
   await createWindow()

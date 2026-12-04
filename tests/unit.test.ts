@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { buildSelector, cssEscape, defaultSensitivePaths, findingsToSend, initialState, isSensitive, matchesFinding, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName } from '../src/shared/logic'
+import { DEFAULT_WORKSPACE_ID } from '../src/shared/library'
 import { roleColours, type ElementFinding, type GeneralFinding, type Pane } from '../src/shared/model'
 import { chromeSchema, panesSchema, stateSchema } from '../src/shared/schema'
 
+const { workspaces: _workspaces, folders: _folders, activeWorkspaceId: _active, liveWorkspaceIds: _live, ...legacyState } = initialState()
+
 const finding: ElementFinding = {
-  kind: 'element', id: 'test', paneId: 'admin', role: 'Admin', url: 'http://localhost/settings', title: 'Settings',
+  kind: 'element', id: 'test', workspaceId: DEFAULT_WORKSPACE_ID, paneId: 'admin', role: 'Admin', url: 'http://localhost/settings', title: 'Settings',
   selector: '#save', tag: 'button', text: 'Save', attrs: { id: 'save', role: 'button' },
   bbox: { x: 1, y: 2, width: 50, height: 30 }, viewport: { width: 600, height: 800 },
   timestamp: '2026-12-04T00:00:00.000Z', note: 'Use clearer copy', screenshot: '01-admin-button.png'
@@ -50,7 +53,7 @@ describe('sensitive paths', () => {
     expect(state.findings[0]).toEqual({ ...minimal, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
     expect(minimal.url).toBe('https://example.test/recovery-codes')
     expect(Object.keys(minimal).sort()).toEqual([
-      'kind', 'id', 'paneId', 'role', 'url', 'title', 'tag', 'selector', 'bbox',
+      'kind', 'id', 'workspaceId', 'paneId', 'role', 'url', 'title', 'tag', 'selector', 'bbox',
       'viewport', 'timestamp', 'note', 'screenshot'
     ].sort())
     const exported = JSON.stringify({ findings: state.findings })
@@ -102,10 +105,10 @@ describe('role colours', () => {
       roleColours[0], roleColours[3], roleColours[1], roleColours[2],
       roleColours[4], roleColours[5], roleColours[0], roleColours[1]
     ])
-    const state = stateSchema.parse({ ...initialState(), panes: legacy })
+    const state = stateSchema.parse({ ...legacyState, panes: legacy })
     expect(state.panes).toEqual(panes)
     expect(() => panesSchema.parse([{ ...legacy[0], colour: '#000000' }])).toThrow()
-    expect(() => stateSchema.parse({ ...initialState(), panes: [{ ...legacy[0], colour: '#000000' }] })).toThrow()
+    expect(() => stateSchema.parse({ ...legacyState, panes: [{ ...legacy[0], colour: '#000000' }] })).toThrow()
   })
 })
 
@@ -113,7 +116,7 @@ describe('zen chrome state', () => {
   test('starts outside zen and migrates state without chrome', () => {
     const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false, workspaceShortcuts: false, workspaceChord: 'J', pickByLetter: false }
     expect(initialState().chrome).toEqual(expected)
-    const { chrome: _chrome, ...legacy } = initialState()
+    const { chrome: _chrome, ...legacy } = legacyState
     expect(stateSchema.parse(legacy).chrome).toEqual(expected)
   })
 
@@ -163,7 +166,7 @@ test('workspace mode is a separate opt-in and preserves a supported chord', () =
 })
 
 test('defaults legacy profiles without panes to an empty split tree and rejects corrupt layout fields', () => {
-  const { tiling, ...legacy } = initialState()
+  const { tiling, ...legacy } = legacyState
   expect(tiling).toEqual({ root: null, current: null, maximised: null })
   expect(stateSchema.parse(legacy)).toEqual(initialState())
   expect(() => stateSchema.parse({ ...legacy, layout: 'custom' })).toThrow()
@@ -172,10 +175,10 @@ test('defaults legacy profiles without panes to an empty split tree and rejects 
 
 describe('slice two export and migration', () => {
   const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: 'current context', colour: roleColours[0] }
-  const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp: finding.timestamp }
+  const general: GeneralFinding = { kind: 'general', id: 'general', workspaceId: DEFAULT_WORKSPACE_ID, note: 'General observation', timestamp: finding.timestamp }
 
   test('migrates legacy panes and findings including sent time', () => {
-    const { kind: _kind, ...oldFinding } = finding
+    const { kind: _kind, workspaceId: _owner, ...oldFinding } = finding
     const exportedAt = '2026-12-04T01:00:00.000Z'
     const state = stateSchema.parse({
       panes: [{ id: 'admin', label: 'Admin', startUrl: 'http://localhost/' }],
@@ -183,7 +186,8 @@ describe('slice two export and migration', () => {
       sensitivePaths: [], lastExport: null
     })
     expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: '', colour: roleColours[0] })
-    expect(state.findings[0]).toMatchObject({ kind: 'element', exportedAt, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
+    expect(state.findings[0]).toMatchObject({ kind: 'element', workspaceId: state.activeWorkspaceId, exportedAt,
+      paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
     expect(state.findings[0].archivedAt).toBeUndefined()
     expect(state.chrome).toEqual(initialState().chrome)
   })
@@ -242,7 +246,7 @@ describe('archive', () => {
   const activeSent = { ...finding, id: 'active-sent', exportedAt: timestamp }
   const archivedUnsent = { ...finding, id: 'archived-unsent', archivedAt: timestamp }
   const archivedSent = { ...finding, id: 'archived-sent', exportedAt: timestamp, archivedAt: timestamp }
-  const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp }
+  const general: GeneralFinding = { kind: 'general', id: 'general', workspaceId: DEFAULT_WORKSPACE_ID, note: 'General observation', timestamp }
   const findings = [finding, activeSent, archivedUnsent, archivedSent, general]
 
   test('default sends include only unsent active findings of either kind', () => {
@@ -270,7 +274,7 @@ describe('archive', () => {
 
   test('archive timestamps survive state migration and sensitive redaction', () => {
     const sensitive = { ...archivedSent, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606', url: 'http://localhost/login?token=SECRET', screenshot: 'skipped: sensitive path' }
-    const general: GeneralFinding = { kind: 'general', id: '02a51b8a-0b88-4bdf-8f32-3937d2d2079c', note: 'Archived general', timestamp, archivedAt: timestamp }
+    const general: GeneralFinding = { kind: 'general', id: '02a51b8a-0b88-4bdf-8f32-3937d2d2079c', workspaceId: DEFAULT_WORKSPACE_ID, note: 'Archived general', timestamp, archivedAt: timestamp }
     const state = stateSchema.parse({ ...initialState(), findings: [sensitive, general] })
     expect(state.findings.map(finding => finding.archivedAt)).toEqual([timestamp, timestamp])
     expect(JSON.stringify(state)).not.toContain('SECRET')

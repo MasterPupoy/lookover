@@ -3,6 +3,7 @@ import type { ReviewAPI, ReviewEvent } from '../shared/model'
 
 const api: ReviewAPI = {
   load: () => ipcRenderer.invoke('review:load'),
+  changeWorkspace: (command, revision) => ipcRenderer.invoke('review:change-workspace', command, revision),
   savePanes: (panes, revision, tiling) => ipcRenderer.invoke('review:panes', panes, revision, tiling),
   saveChrome: chrome => ipcRenderer.invoke('review:chrome', chrome),
   saveTiling: (tiling, revision) => ipcRenderer.invoke('review:tiling', tiling, revision),
@@ -13,16 +14,16 @@ const api: ReviewAPI = {
   openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),
   capture: (paneId, guestId, selection) => ipcRenderer.invoke('review:capture', paneId, guestId, selection),
-  editFinding: (id, note) => ipcRenderer.invoke('review:edit', id, note),
+  editFinding: (id, note, scope) => ipcRenderer.invoke('review:edit', id, note, scope),
   addGeneralNote: (note, paneId) => ipcRenderer.invoke('review:general', note, paneId),
-  deleteFinding: id => ipcRenderer.invoke('review:delete', id),
-  archiveFindings: ids => ipcRenderer.invoke('review:archive', ids),
-  archiveAllSent: () => ipcRenderer.invoke('review:archive-all-sent'),
-  restoreFindings: ids => ipcRenderer.invoke('review:restore', ids),
-  deleteArchivedFindings: ids => ipcRenderer.invoke('review:delete-archived', ids),
-  exportBatch: ids => ipcRenderer.invoke('review:export', ids),
-  copyForAgent: ids => ipcRenderer.invoke('review:copy-agent', ids),
-  copyFinding: id => ipcRenderer.invoke('review:copy-finding', id),
+  deleteFinding: (id, scope) => ipcRenderer.invoke('review:delete', id, scope),
+  archiveFindings: (ids, scope) => ipcRenderer.invoke('review:archive', ids, scope),
+  archiveAllSent: scope => ipcRenderer.invoke('review:archive-all-sent', scope),
+  restoreFindings: (ids, scope) => ipcRenderer.invoke('review:restore', ids, scope),
+  deleteArchivedFindings: (ids, scope) => ipcRenderer.invoke('review:delete-archived', ids, scope),
+  exportBatch: (ids, scope) => ipcRenderer.invoke('review:export', ids, scope),
+  copyForAgent: (ids, scope) => ipcRenderer.invoke('review:copy-agent', ids, scope),
+  copyFinding: (id, scope) => ipcRenderer.invoke('review:copy-finding', id, scope),
   onEvent: listener => {
     const handler = (_: Electron.IpcRendererEvent, event: ReviewEvent): void => listener(event)
     ipcRenderer.on('review:event', handler)

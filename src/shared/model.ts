@@ -7,11 +7,36 @@ export interface Pane {
   id: string
   label: string
   startUrl: string
+  wakeUrl?: string
   session: string
   width: number | 'fill'
   context: string
   colour: RoleColour
 }
+export interface SavedLink { id: string; label: string; url: string }
+export interface WorkspaceFolder { id: string; name: string; parentId: string | null }
+export interface Workspace {
+  id: string
+  name: string
+  folderId: string | null
+  panes: Pane[]
+  tiling: Tiling
+  lastOpenedAt: string | null
+  links: SavedLink[]
+}
+export type FindingScope = { kind: 'workspace' | 'folder'; id: string } | { kind: 'all' | 'unfiled' }
+export type WorkspaceCommand =
+  | { kind: 'open'; id: string; sleepIds?: string[] }
+  | { kind: 'create'; name: string; folderId: string | null; fromCurrent?: boolean; includeUnsent?: boolean; useCurrentUrls?: boolean }
+  | { kind: 'rename'; id: string; name: string }
+  | { kind: 'duplicate'; id: string; name: string }
+  | { kind: 'move'; id: string; folderId: string | null }
+  | { kind: 'folder'; name: string; parentId: string | null }
+  | { kind: 'duplicateFolder'; id: string; name: string }
+  | { kind: 'sleep'; id: string }
+  | { kind: 'delete'; id: string; keepNotes: boolean }
+  | { kind: 'saveLink'; label: string; url: string }
+  | { kind: 'deleteLink'; id: string }
 export interface Box { x: number; y: number; width: number; height: number }
 export interface Selection {
   url: string
@@ -35,6 +60,7 @@ export interface FindingFilter {
 }
 interface FindingBase {
   id: string
+  workspaceId: string | null
   note: string
   timestamp: string
   exportedAt?: string
@@ -74,6 +100,10 @@ export interface AppState {
   lastExport: string | null
   chrome: ChromeState
   tiling: Tiling
+  workspaces: Workspace[]
+  folders: WorkspaceFolder[]
+  activeWorkspaceId: string
+  liveWorkspaceIds: string[]
 }
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
@@ -84,6 +114,7 @@ export type ReviewEvent =
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
+  changeWorkspace(command: WorkspaceCommand, revision: number): Promise<AppState>
   savePanes(panes: Pane[], revision: number, tiling?: Tiling): Promise<AppState>
   saveChrome(chrome: ChromeState): Promise<AppState>
   saveTiling(tiling: Tiling, revision: number): Promise<AppState>
@@ -94,16 +125,16 @@ export interface ReviewAPI {
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
   capture(paneId: string, guestId: number, selection: Selection): Promise<AppState>
-  editFinding(id: string, note: string): Promise<AppState>
+  editFinding(id: string, note: string, scope?: FindingScope): Promise<AppState>
   addGeneralNote(note: string, paneId?: string): Promise<AppState>
-  deleteFinding(id: string): Promise<AppState>
-  archiveFindings(ids: string[]): Promise<AppState>
-  archiveAllSent(): Promise<AppState>
-  restoreFindings(ids: string[]): Promise<AppState>
-  deleteArchivedFindings(ids: string[]): Promise<AppState>
-  exportBatch(ids?: string[]): Promise<AppState>
-  copyForAgent(ids?: string[]): Promise<AppState>
-  copyFinding(id: string): Promise<void>
+  deleteFinding(id: string, scope?: FindingScope): Promise<AppState>
+  archiveFindings(ids: string[], scope?: FindingScope): Promise<AppState>
+  archiveAllSent(scope?: FindingScope): Promise<AppState>
+  restoreFindings(ids: string[], scope?: FindingScope): Promise<AppState>
+  deleteArchivedFindings(ids: string[], scope?: FindingScope): Promise<AppState>
+  exportBatch(ids?: string[], scope?: FindingScope): Promise<AppState>
+  copyForAgent(ids?: string[], scope?: FindingScope): Promise<AppState>
+  copyFinding(id: string, scope?: FindingScope): Promise<void>
   onEvent(listener: (event: ReviewEvent) => void): () => void
   copyExportPath(): Promise<void>
 }
