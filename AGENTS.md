@@ -12,7 +12,7 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 - Never move a live `<webview>` in the DOM, re-create it, or hide it with `display:none`: that reloads the guest and loses its page state. Lay panes out with CSS only; park hidden panes offscreen.
 - Do not copy code from Onlook or Agentation.
 - No Git remote and no pushes unless the operator asks.
-- Update `docs/` with any change in behavior.
+- Update `docs/`, including [docs/capabilities.md](docs/capabilities.md), in the same change as any behavior change.
 
 ## Checks
 
