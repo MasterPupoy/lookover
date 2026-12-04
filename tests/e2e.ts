@@ -11,6 +11,7 @@ import { tileIds } from '../src/shared/tiling'
 import { assertGuestIsolation, assertLocalRequests, listenForGuestPreferences, proofFixture, withSelfSignedFixture } from './e2e-boundaries'
 import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
 import { proveWorkspaces } from './e2e-workspaces'
+import { proveAgents } from './e2e-agents'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const server = createServer((request, response) => {
@@ -1090,14 +1091,21 @@ async function proveExistingFixture(): Promise<void> {
   await application!.close(); application = undefined
   const oldPanes = oldState.panes.map((pane, index) => ({ ...pane, hidden: index === 2 }))
   const { revision, sensitivePaths, lastExport, chrome } = oldState
+  const oldFindings = oldState.findings.map(item => {
+    const { workspaceId: _workspaceId, sentAt: _sentAt, takenBy: _takenBy, resolution: _resolution, history: _history, ...finding } = item
+    if (finding.kind === 'element') delete finding.agentSafeScreenshot
+    return finding
+  })
   await writeFile(join(userData, 'state.json'), JSON.stringify({
     revision, sensitivePaths, lastExport, panes: oldPanes, layout: 'focus', focusPaneId: IDs[1], chrome: { ...chrome, zen: false },
-    findings: oldState.findings.map(({ workspaceId: _workspaceId, ...finding }) => finding)
+    findings: oldFindings
   }))
   await launch()
   const migrated = await stateNow()
   assert.deepEqual(migrated.panes, oldState.panes)
-  assert.deepEqual(migrated.findings, oldState.findings.map(finding => ({ ...finding, workspaceId: migrated.activeWorkspaceId })))
+  assert.deepEqual(migrated.findings, oldFindings.map(finding => ({
+    ...finding, workspaceId: migrated.activeWorkspaceId, ...(finding.exportedAt ? { sentAt: finding.exportedAt } : {})
+  })))
   assert.deepEqual(migrated.workspaces.map(item => [item.id, item.name]), [[migrated.activeWorkspaceId, 'My workspace']])
   assert.deepEqual(tileIds(migrated.tiling.root), [IDs[0], IDs[1], IDs[3]])
   assert.equal(migrated.tiling.current, IDs[1])
@@ -1354,17 +1362,34 @@ async function proveExistingFixture(): Promise<void> {
 }
 
 try {
-  if (!process.argv.includes('--workspaces')) await proveExistingFixture()
-  const workspacesData = join(userData, 'workspace-library')
-  await launch(workspacesData)
-  await proveWorkspaces({
-    page: () => page, app: () => application!, data: workspacesData, base,
-    addPaneAt, guestIds, guestValue, waitRole, annotate, nativeKey,
-    relaunch: async () => {
-      await application!.close(); application = undefined
-      await launch(workspacesData)
-    }
-  })
+  const onlyWorkspaces = process.argv.includes('--workspaces')
+  const onlyAgents = process.argv.includes('--agents')
+  if (!onlyWorkspaces && !onlyAgents) await proveExistingFixture()
+  if (!onlyAgents || onlyWorkspaces) {
+    const workspacesData = join(userData, 'workspace-library')
+    await launch(workspacesData)
+    await proveWorkspaces({
+      page: () => page, app: () => application!, data: workspacesData, base,
+      addPaneAt, guestIds, guestValue, waitRole, annotate, nativeKey,
+      relaunch: async () => {
+        await application!.close(); application = undefined
+        await launch(workspacesData)
+      }
+    })
+    await application!.close(); application = undefined
+  }
+  if (!onlyWorkspaces || onlyAgents) {
+    const agentData = join(userData, 'agent-access')
+    await launch(agentData)
+    await proveAgents({
+      page: () => page, app: () => application!, data: agentData, base: `http://127.0.0.1:${port}`,
+      addPaneAt, guestIds, guestValue, waitRole, annotate,
+      relaunch: async () => {
+        await application!.close(); application = undefined
+        await launch(agentData)
+      }
+    })
+  }
   console.log('PASS e2e complete (temporary userData only)')
 } finally {
   if (application) await application.close()

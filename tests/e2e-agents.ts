@@ -1,0 +1,476 @@
+import assert from 'node:assert/strict'
+import { readFile, stat } from 'node:fs/promises'
+import { request } from 'node:http'
+import { join, resolve } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
+import type { ElectronApplication, Page } from 'playwright'
+import type { AgentConfig, FindingEvent, FindingState } from '../src/shared/agent-types'
+import type { AppState } from '../src/shared/model'
+
+interface Fixture {
+  page(): Page
+  app(): ElectronApplication
+  data: string
+  base: string
+  addPaneAt(label: string, url: string): Promise<void>
+  guestIds(): Promise<number[]>
+  guestValue(id: number, script: string): Promise<unknown>
+  waitRole(id: number, role: string): Promise<void>
+  annotate(index: number, selector: string, note: string): Promise<void>
+  relaunch(): Promise<void>
+}
+
+type AgentFinding = { id: string; note: string; state: FindingState }
+type Activity = { events: (FindingEvent & { findingId: string })[]; cursor: number }
+type FindingResult = { finding: AgentFinding }
+const tools = ['archive_finding', 'get_activity', 'get_finding', 'list_findings', 'release_finding', 'resolve_finding', 'take_finding']
+const pngHeader = '89504e470d0a1a0a'
+
+// Use Node HTTP for boundary checks, so Host is the supplied header and there is no proxy or redirect.
+function postStatus(endpoint: string, headers: Record<string, string>, method: string, params?: object): Promise<number> {
+  const { promise, resolve, reject } = Promise.withResolvers<number>()
+  const post = request(endpoint, {
+    method: 'POST', timeout: 3000,
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }
+  }, reply => { reply.resume(); resolve(reply.statusCode!) })
+  post.once('error', reject)
+  post.once('timeout', () => post.destroy(new Error('Local MCP boundary request timed out')))
+  post.end(JSON.stringify({ jsonrpc: '2.0', id: crypto.randomUUID(), method, params }))
+  return promise
+}
+
+function beginClient(config: AgentConfig, name: string) {
+  const client = new Client({ name, version: 'fixture' })
+  const transport = new StreamableHTTPClientTransport(new URL(config.endpoint), {
+    requestInit: { headers: { authorization: `Bearer ${config.secret}` } },
+    fetch: (input, init) => fetch(input, { ...init, proxy: false, redirect: 'error' })
+  })
+  const ready = client.connect(transport, { timeout: 15_000 })
+  // Approval is opened before the reviewer can answer; don't leak a rejection on a failed UI step.
+  void ready.catch(() => {})
+  return { client, transport, ready }
+}
+
+async function tool<T>(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 12_000 })
+  if (result.isError) {
+    const content = Array.isArray(result.content) ? result.content : []
+    throw new Error(content.find(item => item.type === 'text')?.text ?? `MCP rejected ${name}`)
+  }
+  assert(result.structuredContent, `Expected structured output from ${name}`)
+  return { value: result.structuredContent as T, content: result.content }
+}
+
+export async function proveAgents(fixture: Fixture): Promise<void> {
+  const { page, app, base, data } = fixture
+  const state = () => page().evaluate(() => window.review.load().then(({ state }) => state))
+  const status = () => page().evaluate(() => window.review.agentStatus())
+  const config = () => page().evaluate(() => window.review.agentConfig())
+  const loc = (selector: string) => page().locator(selector)
+  const button = (name: string) => page().getByRole('button', { name, exact: true })
+  const dialog = (name: string) => page().getByRole('dialog', { name, exact: true })
+  const card = (id: string) => loc(`.finding[data-finding-id="${id}"]`)
+  const shot = (name: string) => page().screenshot({ path: join('/tmp/lookover-agents', `${name}.png`) })
+  const findNote = async (note: string) => {
+    await page().waitForFunction(note => window.review.load().then(({ state }) => state.findings.some(item => item.note === note)), note)
+    return (await state()).findings.find(item => item.note === note)!
+  }
+  const finding = async (id: string) => (await state()).findings.find(item => item.id === id)!
+  const note = async (text: string) => {
+    await loc('#general-note').click()
+    await loc('#general-text').fill(text)
+    await button('Save general note').click()
+    await loc('#general-dialog').waitFor({ state: 'hidden' })
+    return findNote(text)
+  }
+  const capture = async (paneId: string, selector: string, text: string) => {
+    const pane = loc(`.pane[data-pane-id="${paneId}"] webview`)
+    const guest = await pane.evaluate(view => (view as Electron.WebviewTag).getWebContentsId())
+    await fixture.annotate((await fixture.guestIds()).indexOf(guest), selector, text)
+    return findNote(text)
+  }
+  const recent = async (id: string) => (await finding(id)).history!.at(-1)!
+  const approve = async (name: string, choice: 'Allow' | 'Allow read only' | 'Refuse', scope?: string, picture?: string) => {
+    const approval = dialog('An agent wants to connect')
+    await approval.getByText(name, { exact: true }).first().waitFor()
+    assert(!(await status()).connections.some(agent => agent.name === name), 'An approval prompt must not grant access')
+    const picker = loc('#agent-approval-scope')
+    assert.equal(await picker.inputValue(), `workspace:${(await state()).activeWorkspaceId}`)
+    if (scope) await picker.selectOption(scope)
+    if (picture) await shot(picture)
+    await approval.getByRole('button', { name: choice, exact: true }).click()
+    await approval.waitFor({ state: 'hidden' })
+  }
+
+  // Give the excluded workspace a captured PNG and an audit event to exercise both scope boundaries.
+  await fixture.addPaneAt('Outside reviewer', `${base}/`)
+  const outsideState = await state()
+  await fixture.waitRole((await fixture.guestIds())[0], 'anonymous')
+  const outside = await capture(outsideState.panes[0].id, '#action', 'Outside workspace capture')
+  await loc('#copy-agent').click()
+  await page().waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(item => item.id === id)?.exportedAt), outside.id)
+  const excluded = await finding(outside.id)
+  assert.equal(excluded.history?.at(-1)?.action, 'send')
+  await loc('#workspace-switcher-button').click()
+  await button('Open Library').click()
+  const library = loc('#workspace-library')
+  await library.getByRole('button', { name: 'New folder', exact: true }).click()
+  const folderName = library.getByRole('textbox', { name: 'Folder name', exact: true })
+  await folderName.fill('Scoped fixtures')
+  await folderName.press('Enter')
+  await library.locator('.lo-ws-folder .lo-ws-tree-open').filter({ hasText: 'Scoped fixtures' }).click()
+  const folder = (await state()).folders.find(item => item.name === 'Scoped fixtures')!
+  const folderScope = `folder:${folder.id}`
+  await loc('#workspace-overview').getByRole('button', { name: 'New workspace', exact: true }).click()
+  await page().getByRole('textbox', { name: 'Workspace name', exact: true }).fill('Agent proof')
+  await button('Create workspace').click()
+  await loc('#workspace-name').filter({ hasText: 'Agent proof' }).waitFor()
+  if (await library.isVisible()) await library.getByRole('button', { name: 'Close Library', exact: true }).click()
+
+  const copied = await note('Copied before connecting any agent')
+  assert.equal((await status()).connections.length, 0)
+  await loc('#copy-agent').click()
+  await page().waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(item => item.id === id)?.exportedAt), copied.id)
+  const clipboard = await app().evaluate(({ clipboard }) => clipboard.readText())
+  assert.match(clipboard, /Copied before connecting any agent/)
+  assert.doesNotMatch(clipboard, /Outside workspace capture/)
+  assert.equal((await recent(copied.id)).actor.kind, 'reviewer')
+  assert.equal((await recent(copied.id)).action, 'send')
+  console.log('PASS non-connected Copy for agent still writes the clipboard, scoped export and reviewer send event')
+
+  await fixture.addPaneAt('Admin fixture', `${base}/login?as=admin`)
+  await fixture.addPaneAt('Viewer fixture', `${base}/login?as=viewer`)
+  const review = await state()
+  assert.equal(review.workspaces.find(item => item.id === review.activeWorkspaceId)?.folderId, folder.id)
+  const [admin, viewer] = review.panes
+  const pane = (id: string) => loc(`.pane[data-pane-id="${id}"]`)
+  const guestId = (id: string) => pane(id).locator('webview').evaluate(view => (view as Electron.WebviewTag).getWebContentsId())
+  const adminGuest = await guestId(admin.id)
+  const viewerGuest = await guestId(viewer.id)
+  await fixture.waitRole(adminGuest, 'admin')
+  await fixture.waitRole(viewerGuest, 'viewer')
+  const resolved = await capture(admin.id, '#action', 'Review button needs clearer copy')
+  const taken = await note('Check the viewer empty state')
+  const archived = await note('Retire the outdated banner')
+  const sensitiveUrl = pane(viewer.id).getByRole('textbox', { name: 'Page URL' })
+  await sensitiveUrl.fill(`${base}/login?reset_token=SYNTHETIC-AGENT-RESET#SYNTHETIC-AGENT-FRAGMENT`)
+  await sensitiveUrl.press('Enter')
+  await page().waitForFunction(id => {
+    const view = document.querySelector(`.pane[data-pane-id="${id}"] webview`) as Electron.WebviewTag
+    return new URL(view.getURL()).pathname === '/login'
+  }, viewer.id)
+  const sensitive = await capture(viewer.id, '#login-title', 'Sensitive screen wording')
+  await sensitiveUrl.fill(`${base}/`)
+  await sensitiveUrl.press('Enter')
+
+  await loc('#agent-chip').waitFor({ state: 'hidden' })
+  await loc('#app-more').click()
+  await button('Agents').click()
+  await dialog('Agents').waitFor()
+  await loc('#agent-copy-config').waitFor()
+  await shot('02-connect-empty')
+  await loc('#agent-ask-archive').check()
+  await page().waitForFunction(() => window.review.agentStatus().then(status => status.askBeforeArchive))
+  await loc('#agent-settings-close').click()
+  const first = await config()
+  const endpoint = URL.parse(first.endpoint)!
+  assert.match(first.endpoint, /^http:\/\/127\.0\.0\.1:[1-9]\d*\/mcp$/)
+  const bound = await app().evaluate((_electron, port) => {
+    const main = process as NodeJS.Process & { _getActiveHandles(): { address?: () => { address: string; port: number } | string | null }[] }
+    return main._getActiveHandles().flatMap(handle => {
+      const address = handle.address?.()
+      return address && typeof address === 'object' && address.port === port ? [address.address] : []
+    })
+  }, Number(endpoint.port))
+  assert.deepEqual(bound, ['127.0.0.1'])
+  const init = { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'Synthetic boundary check', version: 'fixture' } }
+  const auth = { authorization: `Bearer ${first.secret}` }
+  const sessionHeaders = (sessionId: string) => ({ 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION })
+  const rejectedSession = (access: AgentConfig, sessionId: string) => postStatus(access.endpoint,
+    { authorization: `Bearer ${access.secret}`, ...sessionHeaders(sessionId) }, 'tools/list')
+  assert.deepEqual(await Promise.all([
+    postStatus(first.endpoint, {}, 'initialize', init),
+    postStatus(first.endpoint, { authorization: ['Bearer', 'invalid-synthetic-token'].join(' ') }, 'initialize', init),
+    postStatus(first.endpoint, { ...auth, origin: base }, 'initialize', init),
+    postStatus(first.endpoint, { ...auth, host: `unexpected.example.test:${endpoint.port}` }, 'initialize', init),
+    postStatus(first.endpoint, { ...auth, 'sec-fetch-site': 'cross-site' }, 'initialize', init)
+  ]), [401, 401, 403, 403, 403])
+  // A no-CORS GET would resolve even for an HTTP 401 or 403. The webview must block it before HTTP.
+  assert.deepEqual(await fixture.guestValue(adminGuest, `Promise.all([
+    typeof window.review,
+    fetch(${JSON.stringify(first.endpoint)}, { mode: 'no-cors' }).then(() => 'reached', () => 'blocked')
+  ])`), ['undefined', 'blocked'])
+  assert.equal((await status()).prompts.length, 0)
+  console.log('PASS MCP binds only to IPv4 loopback; rejects origin, host, fetch metadata and missing/wrong bearer; guest cannot reach it')
+
+  const clients: Client[] = []
+  const begin = (newConfig: AgentConfig, name: string) => {
+    const peer = beginClient(newConfig, name)
+    clients.push(peer.client)
+    return peer
+  }
+  try {
+    const refusal = begin(first, 'Proof refused')
+    await approve('Proof refused', 'Refuse')
+    await assert.rejects(refusal.ready, /403|refus/i)
+    assert.equal((await status()).connections.length, 0)
+
+    const sessionFile = join(data, 'cli-session.json')
+    const cli = (args: string[], override: Record<string, string> = {}) => {
+      const cp = Bun.spawn([process.execPath, resolve('scripts/lookover.ts'), ...args], {
+        stdout: 'pipe', stderr: 'pipe', timeout: 15_000,
+        env: { ...process.env, LOOKOVER_URL: first.endpoint, LOOKOVER_SECRET: first.secret,
+          LOOKOVER_SESSION_FILE: sessionFile, LOOKOVER_AGENT_NAME: 'Proof CLI', ...override }
+      })
+      return Promise.all([cp.exited, new Response(cp.stdout).text(), new Response(cp.stderr).text()])
+    }
+    const cliResult = async <T>(pending: Promise<[number, string, string]>) => {
+      const [code, output, diagnostic] = await pending
+      assert.equal(code, 0, diagnostic)
+      return JSON.parse(output) as T
+    }
+    const invalidLimit = await cli(['list', '--limit', '101'])
+    assert.equal(invalidLimit[0], 1)
+    assert.equal(invalidLimit[1], '')
+    assert.match(invalidLimit[2], /--limit/)
+    const invalidUrl = await cli(['list'], { LOOKOVER_URL: `${first.endpoint}?not-the-endpoint=1` })
+    assert.equal(invalidUrl[0], 1)
+    assert.match(invalidUrl[2], /exact.*endpoint/)
+    const cliList = cli(['list', '--status', 'unsent', '--query', 'clearer copy', '--limit', '1'])
+    await approve('Proof CLI', 'Allow', undefined, '03-approve-connection')
+    const cliListed = await cliResult<{ findings: AgentFinding[] }>(cliList)
+    assert.deepEqual(cliListed.findings.map(item => [item.id, item.state.stage]), [[resolved.id, 'sent']])
+    const afterCLIList = await recent(resolved.id)
+    assert.equal(afterCLIList.action, 'read')
+    assert.deepEqual([afterCLIList.before.stage, afterCLIList.after.stage], ['unsent', 'sent'])
+    const cliShow = await cliResult<FindingResult & { screenshot: { mimeType: string; data: string } }>(cli(['show', resolved.id, '--png']))
+    assert.equal(cliShow.finding.state.stage, 'sent')
+    assert.equal(cliShow.screenshot.mimeType, 'image/png')
+    assert.equal(Buffer.from(cliShow.screenshot.data, 'base64').subarray(0, 8).toString('hex'), pngHeader)
+    assert.equal((await stat(sessionFile)).mode & 0o777, 0o600)
+    const sessionText = await readFile(sessionFile, 'utf8')
+    const cached = JSON.parse(sessionText) as { endpoint: string; id: string }
+    assert.equal(cached.endpoint, first.endpoint)
+    assert(cached.id && !sessionText.includes(first.secret), 'Cached session must not contain a bearer secret')
+    const afterCLIRead = await recent(resolved.id)
+    assert.equal(afterCLIRead.action, 'read')
+    assert.equal((await cliResult<FindingResult>(cli(['take', resolved.id]))).finding.state.stage, 'taken')
+    assert.equal((await cliResult<FindingResult>(cli(['release', resolved.id]))).finding.state.stage, 'sent')
+    const cliEvents = await cliResult<Activity>(cli(['activity', '--cursor', String(afterCLIRead.sequence), '--limit', '2']))
+    assert.deepEqual(cliEvents.events.map(event => event.action), ['take', 'release'])
+    assert(cliEvents.events.every(event => event.actor.kind === 'agent' && event.actor.agent.name === 'Proof CLI'))
+    assert(!Object.hasOwn(await cliResult<FindingResult>(cli(['show', resolved.id])), 'screenshot'))
+    assert.equal((await status()).connections.filter(agent => agent.name === 'Proof CLI').length, 1)
+    console.log('PASS CLI validates inputs, reuses a private session file, returns JSON/PNG and records its own audit events')
+
+    const readonly = begin(first, 'Proof read only')
+    await approve('Proof read only', 'Allow read only', folderScope)
+    await readonly.ready
+    assert.deepEqual((await readonly.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
+    const { value: listed } = await tool<{ findings: AgentFinding[] }>(readonly.client, 'list_findings')
+    assert.deepEqual(new Set(listed.findings.map(item => item.id)), new Set([copied.id, resolved.id, taken.id, archived.id, sensitive.id]))
+    const beforeReadOnlyAction = await finding(taken.id)
+    await assert.rejects(tool(readonly.client, 'take_finding', { id: taken.id }))
+    assert.deepEqual(await finding(taken.id), beforeReadOnlyAction)
+    await assert.rejects(tool(readonly.client, 'get_finding', { id: outside.id }))
+    const { value: safe, content } = await tool<FindingResult>(readonly.client, 'get_finding', { id: sensitive.id })
+    assert.equal(safe.finding.id, sensitive.id)
+    assert(Array.isArray(content) && content.every(part => part.type !== 'image'))
+    const safeText = JSON.stringify({ safe, content })
+    assert.doesNotMatch(safeText, /SYNTHETIC-|\/captures\/|"attrs"|"text"\s*:\s*"Login screen/)
+    const { value: scopedActivity } = await tool<Activity>(readonly.client, 'get_activity')
+    assert(!scopedActivity.events.some(event => event.findingId === outside.id))
+    console.log('PASS refusal grants no session; read-only and folder scoping hold; sensitive capture has no PNG or page secrets')
+
+    const manage = begin(first, 'Proof manager')
+    await approve('Proof manager', 'Allow')
+    await manage.ready
+    assert.deepEqual((await manage.client.listTools()).tools.map(item => item.name).sort(), tools)
+    const call = <T>(name: string, args: Record<string, unknown> = {}) => tool<T>(manage.client, name, args).then(result => result.value)
+    for (const name of ['get_finding', 'take_finding', 'archive_finding'])
+      await assert.rejects(call(name, { id: outside.id }))
+    assert.deepEqual(await finding(outside.id), excluded)
+    const { cursor: from } = await call<Activity>('get_activity')
+    await call('take_finding', { id: resolved.id })
+    await call('take_finding', { id: taken.id })
+    const reply = 'Updated the button copy in the fixture branch.'
+    const link = `${base}/issue/proof-7`
+    const fixed = await call<FindingResult>('resolve_finding', { id: resolved.id, reply, link })
+    assert.deepEqual(fixed.finding.state, { stage: 'resolved', archived: false })
+    assert.equal(fixed.finding.note, resolved.note)
+    const archive = call<FindingResult>('archive_finding', { id: archived.id })
+    void archive.catch(() => {})
+    const archiveDialog = dialog('An agent wants to archive a finding')
+    await archiveDialog.getByText(archived.note, { exact: true }).waitFor()
+    assert.equal((await finding(archived.id)).archivedAt, undefined)
+    assert(!(await call<Activity>('get_activity', { cursor: from })).events.some(event => event.action === 'archive'))
+    await loc('#agent-archive-allow').click()
+    assert.equal((await archive).finding.state.archived, true)
+    await archiveDialog.waitFor({ state: 'hidden' })
+    const firstPage = await call<Activity>('get_activity', { cursor: from, limit: 2 })
+    const secondPage = await call<Activity>('get_activity', { cursor: firstPage.cursor })
+    const events = [...firstPage.events, ...secondPage.events]
+    assert.deepEqual(events.map(event => event.action), ['take', 'take', 'resolve', 'archive'])
+    assert.equal(firstPage.cursor, events[1].sequence)
+    assert.equal(secondPage.cursor, events.at(-1)!.sequence)
+    assert(events.every((event, index) => event.actor.kind === 'agent' && event.actor.agent.name === 'Proof manager' &&
+      Number.isFinite(Date.parse(event.at)) && (!index || event.sequence > events[index - 1].sequence)))
+    assert.deepEqual([events[2].before.stage, events[2].after.stage, events[2].reply, events[2].link], ['taken', 'resolved', reply, link])
+    assert.deepEqual([events[3].before.archived, events[3].after.archived], [false, true])
+    assert.deepEqual(await call<Activity>('get_activity', { cursor: secondPage.cursor }), { events: [], cursor: secondPage.cursor })
+
+    await loc('#filter-archive').selectOption('all')
+    await card(resolved.id).getByText(reply, { exact: true }).waitFor()
+    await card(resolved.id).getByText('Resolved', { exact: true }).waitFor()
+    assert.equal(await card(resolved.id).getByRole('button', { name: `Open link · ${new URL(link).hostname}`, exact: true }).getAttribute('title'), link)
+    await card(taken.id).getByText(/Taken/).first().waitFor()
+    await card(archived.id).getByRole('button', { name: 'Restore', exact: true }).waitFor()
+    await shot('01-connected-default')
+    const history = card(resolved.id).locator('details.agent-history')
+    await history.locator('summary').click()
+    await history.getByText(/Proof manager/).first().waitFor()
+    await history.getByText(/Resolved/i).first().waitFor()
+    await shot('05-card-history')
+    await history.locator('summary').click()
+
+    await loc('#agent-activity-review').click()
+    const activity = dialog('Agent activity')
+    await activity.waitFor()
+    assert.equal(await loc('#agent-activity-period').inputValue(), 'since')
+    await loc('#agent-activity-scope').selectOption(folderScope)
+    await activity.getByText(/Proof manager/).first().waitFor()
+    assert.doesNotMatch((await activity.textContent())!, /Outside workspace capture/)
+    await shot('06-activity-many')
+    for (const name of ['Reopen', 'Take back', 'Restore']) await activity.getByRole('button', { name, exact: true }).click()
+    for (const [item, action] of [[resolved, 'reopen'], [taken, 'takeBack'], [archived, 'restore']] as const) {
+      const event = await recent(item.id)
+      assert.equal(event.actor.kind, 'reviewer')
+      assert.equal(event.action, action)
+      assert.deepEqual(event.after, { stage: 'sent', archived: false })
+    }
+    assert.equal((await state()).agentSeen ?? 0, 0)
+    await loc('#agent-mark-seen').click()
+    await page().waitForFunction(() => window.review.load().then(({ state }) => !!state.agentSeen && state.agentSeen === state.activityCursor))
+    if (await activity.isVisible()) await loc('#agent-activity-close').click()
+    console.log('PASS take/resolve/archive show state, reply/link and append-only paged audit; reviewer undo and mark-seen are persisted')
+
+    for (const [item, outcome] of [[resolved, 'reopen'], [taken, 'keep resolved']] as const) {
+      await call('take_finding', { id: item.id })
+      await card(item.id).getByRole('button', { name: 'Edit note', exact: true }).click()
+      const edit = loc('#note-dialog')
+      const edited = `${item.note} (reviewer follow-up)`
+      await loc('#note-text').fill(edited)
+      await call('resolve_finding', { id: item.id, reply: 'Resolved while the note was open.' })
+      const save = edit.getByRole('button', { name: `Save and ${outcome}`, exact: true })
+      await save.waitFor()
+      assert.equal(await loc('#note-text').inputValue(), edited)
+      assert.equal((await finding(item.id)).note, item.note)
+      if (outcome === 'reopen') await shot('07-conflict-while-editing')
+      await save.click()
+      await edit.waitFor({ state: 'hidden' })
+      const saved = await finding(item.id)
+      assert.equal(saved.note, edited)
+      assert.equal(Boolean(saved.resolution), outcome === 'keep resolved')
+      assert(saved.history?.some(event => event.reply === 'Resolved while the note was open.'))
+      assert.equal(saved.history?.at(-1)?.action, outcome === 'reopen' ? 'reopen' : 'resolve')
+    }
+    console.log('PASS both concurrent note-save choices preserve reviewer text and retain the agent reply in audit')
+    await cliResult<FindingResult>(cli(['take', copied.id]))
+    const cliFixed = await cliResult<FindingResult>(cli(['resolve', copied.id, '--reply', 'Checked from the CLI.']))
+    assert.equal(cliFixed.finding.state.stage, 'resolved')
+    const cliArchive = cli(['archive', copied.id])
+    await dialog('An agent wants to archive a finding').getByText(copied.note, { exact: true }).waitFor()
+    await loc('#agent-archive-allow').click()
+    assert.equal((await cliResult<FindingResult>(cliArchive)).finding.state.archived, true)
+    assert.equal((await recent(copied.id)).action, 'archive')
+    console.log('PASS CLI resolve and archive use the same approval, mutation and audit path')
+
+    await loc('#agent-chip').click()
+    const popover = loc('#agent-popover')
+    await popover.getByText('Proof manager', { exact: true }).waitFor()
+    await shot('04-agents-popover-disconnect')
+    await popover.getByRole('button', { name: 'Pause changes', exact: true }).click()
+    await page().waitForFunction(() => window.review.agentStatus().then(status => status.paused))
+    const beforePause = await finding(resolved.id)
+    await assert.rejects(call('take_finding', { id: resolved.id }), /pause/i)
+    assert.deepEqual(await finding(resolved.id), beforePause)
+    assert.equal((await call<FindingResult>('get_finding', { id: resolved.id })).finding.id, resolved.id)
+    if (!(await popover.isVisible())) await loc('#agent-chip').click()
+    await popover.getByRole('button', { name: 'Resume changes', exact: true }).click()
+    await page().waitForFunction(() => window.review.agentStatus().then(status => !status.paused))
+    if (!(await popover.isVisible())) await loc('#agent-chip').click()
+    const readSession = readonly.transport.sessionId!
+    assert(readSession)
+    await popover.locator('.agent-connection').filter({ hasText: 'Proof read only' }).getByRole('button', { name: 'Disconnect now', exact: true }).click()
+    assert.equal(await rejectedSession(first, readSession), 404)
+    if (await popover.isVisible()) await loc('#agent-chip').click()
+
+    await call('take_finding', { id: resolved.id })
+    await call('take_finding', { id: archived.id })
+    const lostSession = manage.transport.sessionId!
+    assert(lostSession)
+    await manage.transport.terminateSession()
+    assert.equal(await rejectedSession(first, lostSession), 404)
+    const loss = dialog('An agent dropped out')
+    await loss.getByText('Retire the outdated banner', { exact: true }).waitFor()
+    await loss.getByText(/Review button needs clearer copy/).waitFor()
+    await shot('08-error-agent-lost')
+    await loc('#agent-loss-release').click()
+    await loss.waitFor({ state: 'hidden' })
+    for (const item of [resolved, archived]) {
+      assert.equal((await finding(item.id)).takenBy, undefined)
+      const event = await recent(item.id)
+      assert.equal(event.actor.kind, 'reviewer')
+      assert.deepEqual([event.action, event.before.stage, event.after.stage], ['takeBack', 'taken', 'sent'])
+    }
+    await loc('#agent-chip').click()
+    await popover.getByRole('button', { name: 'Disconnect all', exact: true }).click()
+    await loc('#agent-chip').waitFor({ state: 'hidden' })
+    assert.equal(await rejectedSession(first, cached.id), 404)
+    console.log('PASS pause allows reads, resume restores changes, disconnect one/all revokes immediately, and DELETE loss releases both findings')
+
+    const prior = begin(first, 'Proof relaunch')
+    await approve('Proof relaunch', 'Allow read only')
+    await prior.ready
+    const priorId = prior.transport.sessionId!
+    assert(priorId)
+    const priorState = await state()
+    const disk = JSON.parse(await readFile(join(data, 'state.json'), 'utf8')) as AppState
+    const priorFindings = JSON.parse(JSON.stringify(priorState.findings)) as AppState['findings']
+    assert.deepEqual(disk.findings, priorFindings)
+    assert.equal(disk.activityCursor, priorState.activityCursor)
+    assert.equal(disk.agentSeen, priorState.agentSeen)
+    await fixture.relaunch()
+    assert.equal((await status()).connections.length, 0)
+    const restoredState = await state()
+    assert.deepEqual(restoredState.findings, priorFindings)
+    assert.equal(restoredState.activityCursor, priorState.activityCursor)
+    assert.equal(restoredState.agentSeen, priorState.agentSeen)
+    const next = await config()
+    assert.equal(await rejectedSession(next, priorId), 404)
+    const reapproved = begin(next, 'Proof relaunch')
+    await approve('Proof relaunch', 'Allow read only')
+    await reapproved.ready
+    const { value: replay } = await tool<Activity>(reapproved.client, 'get_activity', { cursor: priorState.agentSeen })
+    assert.equal(replay.cursor, priorState.activityCursor)
+    assert(replay.events.some(event => event.action === 'takeBack' && event.findingId === resolved.id && event.actor.kind === 'reviewer'))
+    console.log('PASS relaunch persists notes, state, history and cursors; old session is rejected, reapproval can replay unseen events')
+
+    await loc('#app-more').click()
+    await button('Agents').click()
+    page().once('dialog', confirmation => { void confirmation.accept() })
+    await loc('#agent-rotate-secret').click()
+    await loc('#agent-settings-message').filter({ hasText: /Secret rotated/ }).waitFor()
+    assert.equal((await status()).connections.length, 0)
+    const rotated = await config()
+    assert(rotated.secret !== next.secret, 'Rotation must replace the bearer without printing either value')
+    assert.equal(await postStatus(rotated.endpoint, { authorization: `Bearer ${next.secret}` }, 'initialize', init), 401)
+    assert.equal(await rejectedSession(rotated, reapproved.transport.sessionId!), 404)
+    await loc('#agent-settings-close').click()
+    console.log('PASS rotating the bearer invalidates both old credentials and connected sessions')
+  } finally {
+    await Promise.all(clients.map(client => client.close()))
+  }
+}

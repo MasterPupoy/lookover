@@ -10,5 +10,5 @@
     "types": ["node", "bun", "electron", "vite/client", "electron-vite/node"],
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "electron.vite.config.ts"]
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "electron.vite.config.ts"]
 }
