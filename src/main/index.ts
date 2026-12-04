@@ -1,8 +1,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell, webContents } from 'electron'
-import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { findingStage, recordFindingChanges, saveReviewerNote } from '../shared/agent-findings'
+import { agentCommandSchema, agentCursorSchema, agentLinkSchema, noteConflictSchema, reviewerFindingActionSchema } from '../shared/agent-schema'
+import { AgentServer } from './agent-server'
+import { captureMask, maskedPng } from './capture-mask'
 import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, livePaneCount, replaceActiveLayout, requirePaneBudget, storedState } from '../shared/library'
 import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl } from '../shared/logic'
 import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
@@ -21,6 +26,8 @@ let state: AppState
 let store: string
 let workspace = { x: 0, y: 0, width: 0, height: 0 }
 let captureDir: string
+let agents: AgentServer | undefined
+const agentFilteredSessions = new WeakSet<Electron.Session>()
 let workspaceMode = false
 let recordingChord = false
 let forwardingChordTo: Electron.WebContents | undefined
@@ -203,14 +210,14 @@ function openGuestLink(guest: Electron.WebContents, url: string, action: LinkAct
 }
 
 async function geometryMatches(guest: Electron.WebContents, selection: Selection): Promise<boolean> {
-  return await guest.executeJavaScript(`(() => {
+  return await guest.executeJavaScriptInIsolatedWorld(1001, [{ code: `(() => {
     const element = document.querySelector(${JSON.stringify(selection.selector)})
     if (!element) return false
     const rect = element.getBoundingClientRect()
     const expected = ${JSON.stringify(selection.bbox)}
     return innerWidth === ${selection.viewport.width} && innerHeight === ${selection.viewport.height} &&
       ['x', 'y', 'width', 'height'].every(key => rect[key] === expected[key])
-  })()`) === true
+  })()` }]) === true
 }
 
 async function capture(rawPaneId: unknown, rawGuestId: unknown, raw: unknown): Promise<AppState> {
@@ -227,16 +234,20 @@ async function capture(rawPaneId: unknown, rawGuestId: unknown, raw: unknown): P
   let screenshot = 'skipped: sensitive path'
   if (!sensitive) {
     if (!await geometryMatches(guest, selection)) throw new Error('Page layout changed; pick the element again.')
+    const mask = await captureMask(guest)
     const image = await guest.capturePage()
     if (guest.isDestroyed() || guest.getURL() !== currentUrl || isSensitive(guest.getURL(), state.sensitivePaths))
       throw new Error('Page changed during capture; pick the element again.')
     if (!await geometryMatches(guest, selection)) throw new Error('Page layout changed during capture; pick the element again.')
+    if (JSON.stringify(mask) !== JSON.stringify(await captureMask(guest)))
+      throw new Error('Page controls changed during capture; pick the element again.')
     screenshot = `${id}.png`
-    await writeFile(join(captureDir, screenshot), image.toPNG(), { mode: 0o600 })
+    await writeFile(join(captureDir, screenshot), maskedPng(image, mask), { mode: 0o600 })
   }
   const finding: ElementFinding = {
     ...selection, kind: 'element', workspaceId: state.activeWorkspaceId, timestamp: new Date().toISOString(), id, paneId: pane.id,
-    role: pane.label, note: '', screenshot, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context }
+    role: pane.label, note: '', screenshot, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context },
+    ...(sensitive ? {} : { agentSafeScreenshot: true as const })
   }
   try {
     return await persist({ ...state, findings: [...state.findings, finding] })
@@ -261,16 +272,7 @@ function selectedFindings(rawIds: unknown, rawScope: unknown): Finding[] {
 async function setArchived(selected: Finding[], archived: boolean): Promise<AppState> {
   const ids = new Set(selected.filter(finding => archived ? !finding.archivedAt : !!finding.archivedAt).map(finding => finding.id))
   if (!ids.size) return state
-  const timestamp = archived ? new Date().toISOString() : undefined
-  return persist({
-    ...state,
-    findings: state.findings.map(finding => {
-      if (!ids.has(finding.id)) return finding
-      if (timestamp) return { ...finding, archivedAt: timestamp }
-      const { archivedAt: _archivedAt, ...restored } = finding
-      return restored
-    })
-  })
+  return persist(recordFindingChanges(state, ids, { action: archived ? 'archive' : 'restore' }, { kind: 'reviewer' }, new Date().toISOString()))
 }
 async function removeCaptures(selected: Finding[]): Promise<void> {
   let failure: unknown
@@ -302,12 +304,15 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
   if (!selected.length) throw new Error('There are no unsent active findings.')
   const selectedIds = new Set(selected.map(finding => finding.id))
   const exportedAt = new Date().toISOString()
+  const next = recordFindingChanges(state, selectedIds, { action: 'send' }, { kind: 'reviewer' }, exportedAt)
+  const byId = new Map(next.findings.map(finding => [finding.id, finding]))
   const folder = join(app.getPath('userData'), 'exports', exportedAt.replace(/[:.]/g, '-'))
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const findings: Finding[] = []
-  for (const [index, finding] of selected.entries()) {
+  for (const [index, original] of selected.entries()) {
+    const finding = byId.get(original.id)!
     if (finding.kind === 'general') {
-      findings.push({ ...finding, exportedAt })
+      findings.push(finding)
       continue
     }
     let screenshot = finding.screenshot
@@ -315,7 +320,7 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
       screenshot = screenshotName(finding, index)
       await copyFile(join(captureDir, finding.screenshot), join(folder, screenshot))
     }
-    findings.push(redactSensitiveFinding({ ...finding, screenshot, exportedAt }))
+    findings.push(redactSensitiveFinding({ ...finding, screenshot }))
   }
   const prepared = prepareExport(findings, state.workspaces.flatMap(item => item.panes))
   const scopeName = scope.kind === 'workspace' ? `Workspace: ${label}` : scope.kind === 'folder' ? `Folder: ${label}` : label
@@ -323,11 +328,7 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
   await writeFile(join(folder, 'findings.json'), JSON.stringify(source, null, 2), { mode: 0o600 })
   await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes, source.scope), { mode: 0o600 })
   if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes, source.scope))
-  return persist({
-    ...state,
-    findings: state.findings.map(finding => selectedIds.has(finding.id) ? { ...finding, exportedAt } : finding),
-    lastExport: folder
-  })
+  return persist({ ...next, lastExport: folder })
 }
 
 async function createWindow(): Promise<void> {
@@ -389,6 +390,12 @@ async function createWindow(): Promise<void> {
     })
     guest.session.setPermissionRequestHandler((_, __, callback) => callback(false))
     guest.session.setPermissionCheckHandler(() => false)
+    if (agents && !agentFilteredSessions.has(guest.session)) {
+      const port = new URL(agents.config().endpoint).port
+      guest.session.webRequest.onBeforeRequest({ urls: [`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`] },
+        (_details, callback) => callback({ cancel: true }))
+      agentFilteredSessions.add(guest.session)
+    }
     guest.on('will-navigate', (event, url) => {
       try { pageUrl(url) } catch { event.preventDefault() }
     })
@@ -417,6 +424,35 @@ async function start(): Promise<void> {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Could not read app state; the original file has been kept.')
     state = initialState()
   }
+  try {
+    agents = await AgentServer.start(root, {
+      state: () => state, serial,
+      commit: async next => {
+        const saved = await persist(next)
+        notify({ kind: 'state', state: saved })
+        return saved
+      },
+      publish: status => notify({ kind: 'agents', status }),
+      screenshot: async finding => {
+        if (finding.screenshot !== `${finding.id}.png`) return undefined
+        try {
+          const file = await open(join(captureDir, finding.screenshot), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+          try {
+            const stat = await file.stat()
+            if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return undefined
+            return (await file.readFile()).toString('base64')
+          } finally { await file.close() }
+        } catch (error) {
+          if (['ENOENT', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined
+          throw new Error('The capture image could not be read.')
+        }
+      }
+    })
+  } catch {
+    // A busy or invalid optional endpoint must not prevent local review.
+    agents = undefined
+  }
+  app.on('before-quit', () => agents?.close())
   protocol.handle('review-capture', request => {
     const url = new URL(request.url)
     const filename = /^\/([a-f0-9-]{36}\.png)$/.exec(url.pathname)?.[1]
@@ -426,6 +462,25 @@ async function start(): Promise<void> {
     return net.fetch(pathToFileURL(join(captureDir, filename)).href)
   })
   handle('review:load', async () => ({ state, guestPreload: pathToFileURL(guestPreload).href, userData: root }))
+  const requireAgentServer = (): AgentServer => {
+    if (!agents) throw new Error('Local agent access is unavailable.')
+    return agents
+  }
+  handle('review:agent-status', async () => agents?.status() ?? {
+    endpoint: null, paused: false, askBeforeArchive: false, connections: [], prompts: [], losses: []
+  })
+  handle('review:agent-config', async () => requireAgentServer().config())
+  handle('review:agent-command', async value => requireAgentServer().command(agentCommandSchema.parse(value)))
+  handle('review:agent-open-link', async value => { await shell.openExternal(agentLinkSchema.parse(value)) })
+  handle('review:agent-review-finding', async (id, value, rawSequence) => {
+    const action = reviewerFindingActionSchema.parse(value)
+    const sequence = agentCursorSchema.optional().parse(rawSequence)
+    const finding = state.findings.find(item => item.id === id)
+    if (!finding) throw new Error('Finding no longer exists.')
+    if (sequence !== undefined && finding.history?.at(-1)?.sequence !== sequence)
+      throw new Error('Finding changed. Review its latest history and try again.')
+    return persist(recordFindingChanges(state, new Set([finding.id]), { action }, { kind: 'reviewer' }, new Date().toISOString()))
+  })
   const requireRevision = (revision: unknown): void => {
     if (revision === state.revision) return
     notify({ kind: 'state', state })
@@ -516,11 +571,10 @@ async function start(): Promise<void> {
     return persist({ ...state, workspaces, panes: active.panes, sensitivePaths })
   })
   handle('review:capture', capture)
-  handle('review:edit', async (id, note, scope) => {
-    const finding = inScope(state, findingScope(scope)).find(item => item.id === id && !item.exportedAt && !item.archivedAt)
-    if (!finding) throw new Error('Active unsent finding not found.')
-    const noteText = text(note, 20000)
-    return persist({ ...state, findings: state.findings.map(item => item === finding ? { ...item, note: noteText } : item) })
+  handle('review:edit', async (id, note, scope, conflict) => {
+    const finding = inScope(state, findingScope(scope)).find(item => item.id === id)
+    if (!finding) throw new Error('Finding not found.')
+    return persist(saveReviewerNote(state, finding, text(note, 20000), noteConflictSchema.parse(conflict), new Date().toISOString()))
   })
   handle('review:general', async (note, paneId) => {
     const noteText = text(note, 20000)
@@ -534,7 +588,7 @@ async function start(): Promise<void> {
     return persist({ ...state, findings: [...state.findings, finding] })
   })
   handle('review:delete', async (id, scope) => {
-    const finding = inScope(state, findingScope(scope)).find(item => item.id === id && !item.exportedAt && !item.archivedAt)
+    const finding = inScope(state, findingScope(scope)).find(item => item.id === id && findingStage(item) === 'unsent' && !item.archivedAt)
     if (!finding) throw new Error('Active unsent finding not found.')
     await persist({ ...state, findings: state.findings.filter(item => item !== finding) })
     await removeCaptures([finding])
@@ -542,7 +596,7 @@ async function start(): Promise<void> {
   })
   handle('review:archive', async (ids, scope) => setArchived(selectedFindings(ids, scope), true))
   handle('review:archive-all-sent', async scope =>
-    setArchived(inScope(state, findingScope(scope)).filter(finding => finding.exportedAt && !finding.archivedAt), true))
+    setArchived(inScope(state, findingScope(scope)).filter(finding => findingStage(finding) !== 'unsent' && !finding.archivedAt), true))
   handle('review:restore', async (ids, scope) => setArchived(selectedFindings(ids, scope), false))
   handle('review:delete-archived', deleteArchived)
   handle('review:export', async (ids, scope) => exportBatch(ids, scope))
