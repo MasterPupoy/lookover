@@ -1,9 +1,11 @@
 import './style.css'
-import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
+import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type Pane, type ReviewAPI, type RoleColour, type Selection, type WorkspaceCommand } from '../../shared/model'
 import { copyPane, findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
 import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
 import { placeInlineNote } from './inline-note'
+import { findingScopeLabel, folderPath, inScope, LIVE_PANE_LIMIT, livePaneCount } from '../../shared/library'
+import { createLibrary } from './library'
 
 declare global { interface Window { review: ReviewAPI } }
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -12,11 +14,15 @@ let state: AppState
 let guestPreload: string
 let editingPane: string | null = null
 let editingFinding: string | null = null
+let editingFindingScope: FindingScope
 let inlineNote: { id: string; paneId: string; bbox: Box } | null = null
 let zenFindingsOpen = false
 let actions = Promise.resolve()
 let sending = false
 const selected = new Set<string>()
+let scope: FindingScope
+let scopedFindings: Finding[] = []
+const knownPanes = new Map<string, Pane>()
 interface PaneView {
   element: HTMLElement
   page: HTMLElement
@@ -88,18 +94,88 @@ function button(label: string, action: () => void, title?: string): HTMLButtonEl
   element.addEventListener('click', action)
   return element
 }
+const livePanes = (): number => livePaneCount(state.workspaces, state.liveWorkspaceIds)
+function openSwitcher(): void {
+  if (!state) return
+  library.openSwitcher()
+}
+function changeLibrary(command: WorkspaceCommand): Promise<AppState> {
+  const operation = actions.then(async () => {
+    const before = state
+    let next: AppState
+    try {
+      next = await api.changeWorkspace(command, before.revision)
+    } catch (error) {
+      if (command.kind === 'delete') applyState((await api.load()).state)
+      throw error
+    }
+    applyState(next)
+    if (before.activeWorkspaceId !== next.activeWorkspaceId) {
+      const previous = before.workspaces.find(item => item.id === before.activeWorkspaceId)!
+      const detail = next.liveWorkspaceIds.includes(previous.id) && previous.panes.length
+        ? ` ${previous.name} is still running offscreen.`
+        : next.workspaces.some(item => item.id === previous.id) && previous.panes.length
+          ? ` ${previous.name} is asleep.` : ''
+      const waking = !before.liveWorkspaceIds.includes(next.activeWorkspaceId) && next.panes.length ? 'Waking' : 'Opened'
+      status(`${waking} ${next.workspaces.find(item => item.id === next.activeWorkspaceId)!.name}.${detail}`)
+    }
+    return next
+  })
+  actions = operation.then(() => undefined, () => undefined)
+  return operation
+}
+function openSavedLink(url: string, paneId = state.tiling.current ?? undefined): void {
+  if (!paneId) return
+  goTo(paneId)
+  act(async () => {
+    const view = views.get(paneId)
+    if (!view || !state.panes.some(pane => pane.id === paneId)) throw new Error('This pane is no longer available.')
+    await view.webview.loadURL(pageUrl(url))
+  })
+}
+const library = createLibrary({
+  getState: () => state,
+  change: changeLibrary,
+  beforeOpen: closeMenus,
+  showFindings: scope => setFindingScope(scope, true),
+  currentUrl: () => {
+    const view = state.tiling.current ? views.get(state.tiling.current) : undefined
+    try { return view?.webview.getURL() } catch { return undefined }
+  },
+  openLink: openSavedLink
+})
+function openAddPane(): void {
+  if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
+  openPane()
+}
 function applyState(next: AppState): void {
   if (state && next.revision < state.revision) return
-  if (state && state.tiling.current !== next.tiling.current && state.tiling.current) previousPane = state.tiling.current
+  const switched = !state || state.activeWorkspaceId !== next.activeWorkspaceId
+  if (switched) {
+    for (const pane of state?.panes ?? []) {
+      const view = views.get(pane.id)
+      if (view?.pick.getAttribute('aria-pressed') === 'true') view.pick.click()
+    }
+    previousPane = null
+    modeOrigin = next.tiling.current
+    scope = { kind: 'workspace', id: next.activeWorkspaceId }
+    resetScopeSelection()
+  } else if (state.tiling.current !== next.tiling.current && state.tiling.current) previousPane = state.tiling.current
   state = next
+  knownPanes.clear()
+  for (const workspace of state.workspaces) {
+    for (const pane of workspace.panes) knownPanes.set(pane.id, pane)
+  }
+  updateScopedFindings()
   if (letterPickPane && (!state.chrome.pickByLetter || letterPickPane !== state.tiling.current)) endLetterPick()
-  for (const id of selected) if (!state.findings.some(finding => finding.id === id)) selected.delete(id)
+  for (const id of selected) if (!scopedFindings.some(finding => finding.id === id)) selected.delete(id)
   if (inlineNote && !state.findings.some(finding => finding.id === inlineNote?.id)) closeInlineNote()
   renderChrome()
   renderPanes()
   renderPaneFilter()
   renderQueue()
   positionInlineNote()
+  library.refresh()
 }
 function updatePane(id: string, patch: Partial<Pane>): void {
   act(async () => {
@@ -120,7 +196,7 @@ function openPane(pane?: Pane, split?: typeof splitRequest): void {
   $<HTMLInputElement>('pane-label').focus()
 }
 function findingLabel(finding: Finding): string {
-  return state.panes.find(pane => pane.id === finding.paneId)?.label ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
+  return (finding.paneId ? knownPanes.get(finding.paneId)?.label : undefined) ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
 }
 function openNote(finding: Finding): void {
   editingFinding = finding.id
@@ -131,6 +207,7 @@ function openNote(finding: Finding): void {
     ? 'No URL, selector or screenshot. Closing keeps the finding in the queue.'
     : 'Element context and screenshot are already saved. Closing keeps the finding in the queue.'
   $<HTMLTextAreaElement>('note-text').value = finding.note
+  editingFindingScope = scope
   $<HTMLDialogElement>('note-dialog').showModal()
   $<HTMLTextAreaElement>('note-text').focus()
 }
@@ -193,6 +270,10 @@ document.addEventListener('scroll', positionInlineNote, true)
 window.addEventListener('resize', positionInlineNote)
 function renderChrome(): void {
   const { zen, topBarHidden, toolbarsHidden, keyboardShortcuts } = state.chrome
+  const current = state.workspaces.find(item => item.id === state.activeWorkspaceId)!
+  $('workspace-location').textContent = current.folderId ? `${folderPath(state.folders, current.folderId)} / ` : ''
+  $('workspace-name').textContent = current.name
+  $('workspace-switcher-button').title = `${$('workspace-location').textContent}${current.name}`
   if (document.body.classList.contains('zen') !== zen || topBarHidden || toolbarsHidden) closeMenus()
   if (!zen) zenFindingsOpen = false
   document.body.classList.toggle('zen', zen)
@@ -298,7 +379,7 @@ function createPane(pane: Pane): PaneView {
   url.type = 'url'
   url.required = true
   url.setAttribute('aria-label', 'Page URL')
-  url.value = pane.startUrl
+  url.value = pane.wakeUrl ?? pane.startUrl
   const back = button('←', () => void run(async () => { if (webview.canGoBack()) webview.goBack() }), 'Back')
   const forward = button('→', () => void run(async () => { if (webview.canGoForward()) webview.goForward() }), 'Forward')
   const reload = button('↻', () => void run(async () => { webview.reload() }), 'Reload')
@@ -361,7 +442,7 @@ function createPane(pane: Pane): PaneView {
   webview.setAttribute('preload', guestPreload)
   webview.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes,nodeIntegration=no')
   webview.setAttribute('allowpopups', '')
-  webview.setAttribute('src', pane.startUrl)
+  webview.setAttribute('src', pane.wakeUrl ?? pane.startUrl)
   webview.addEventListener('dom-ready', () => void run(async () => {
     ready = false
     pick.disabled = true
@@ -390,9 +471,11 @@ function createPane(pane: Pane): PaneView {
     navigated()
   })
   webview.addEventListener('did-fail-load', event => {
-    if (event.errorCode !== -3 && event.isMainFrame) status(`Could not load ${label.textContent}: ${event.errorDescription}`, true)
+    if (event.errorCode !== -3 && event.isMainFrame && state.panes.some(item => item.id === pane.id))
+      status(`Could not load ${label.textContent}: ${event.errorDescription}`, true)
   })
   webview.addEventListener('ipc-message', event => {
+    if (!state.panes.some(item => item.id === pane.id)) return
     if (event.channel === 'picker:hints-ended' && letterPickPane === pane.id) {
       endLetterPick(false)
       status('No element hints available. Press f to try again, or p to pick with the mouse.')
@@ -418,6 +501,7 @@ function createPane(pane: Pane): PaneView {
     pick.disabled = true
     const capturedPage = pageGeneration
     act(async () => {
+      if (!state.panes.some(item => item.id === pane.id)) return
       let noteId: string | undefined
       try {
         const previousIds = new Set(state.findings.map(finding => finding.id))
@@ -636,7 +720,7 @@ function openSplit(id: string, direction: Direction): void {
   if (!preview) { splitError(id); return }
   const source = state.panes.find(pane => pane.id === id)!
   const options: ChoiceOption[] = []
-  if (state.panes.length < 16) {
+  if (livePanes() < LIVE_PANE_LIMIT) {
     options.push(['New pane · own session', () => openPane(undefined, { id, direction }), 'a'])
     options.push([`Copy of ${source.label} · shares session`, () => act(async () => {
       const current = state.panes.find(pane => pane.id === id)
@@ -654,7 +738,7 @@ function openSplit(id: string, direction: Direction): void {
     options.push([`${pane.label} · parked`, () =>
       changeTiles((tiling, bounds) => checkedSplit(tiling, bounds, pane.id, id, direction)), '123456789defghjk'[index++]])
   }
-  if (!options.length) { status('Park an existing pane or remove a pane before opening another.', true); return }
+  if (!options.length) { library.showBudget(); return }
   const outline = $('split-preview')
   const footprint = projectTiles(preview, bounds).tiles.get(':preview')!
   placeBox(outline, footprint)
@@ -679,7 +763,8 @@ function paintTiles(tiles: ReadonlyMap<string, Box>): void {
 }
 
 function renderPanes(): void {
-  const ids = new Set(state.panes.map(pane => pane.id))
+  const liveIds = new Set(state.liveWorkspaceIds)
+  const ids = new Set(state.workspaces.filter(item => liveIds.has(item.id)).flatMap(item => item.panes.map(pane => pane.id)))
   for (const [id, view] of views) {
     if (!ids.has(id)) { noteResize.unobserve(view.webview); view.element.remove(); views.delete(id) }
   }
@@ -689,7 +774,7 @@ function renderPanes(): void {
   $('empty-heading').textContent = state.panes.length ? 'All panes are parked' : 'Compare your roles side by side'
   $('empty-copy').hidden = state.panes.length > 0
   $('first-pane').textContent = state.panes.length ? 'Go to pane' : 'Add your first pane'
-  $<HTMLButtonElement>('add-pane').disabled = state.panes.length >= 16
+  $('add-pane').title = ids.size >= LIVE_PANE_LIMIT ? 'Live pane limit reached. Choose a workspace to put to sleep.' : ''
   const focusedChip = (document.activeElement as HTMLElement | null)?.dataset.paneChip
   const strip = $('focus-strip')
   strip.hidden = !$('app-header').hidden || !state.panes.length || (state.chrome.zen && tiles.size === state.panes.length)
@@ -700,6 +785,7 @@ function renderPanes(): void {
   let index = 0
   for (const pane of state.panes) {
     const view = views.get(pane.id) ?? createPane(pane)
+    view.element.dataset.workspaceId = state.activeWorkspaceId
     const parked = !tiles.has(pane.id)
     view.label.textContent = pane.label
     view.label.title = pane.label
@@ -888,28 +974,83 @@ function filter(): FindingFilter {
     query: $<HTMLInputElement>('filter-search').value
   }
 }
+function scopeValue(value: FindingScope): string {
+  return 'id' in value ? `${value.kind}:${value.id}` : value.kind
+}
+function resetScopeSelection(): void {
+  selected.clear()
+  $<HTMLSelectElement>('filter-pane').value = ''
+}
+function scopeOptions(): FindingScope[] {
+  return [
+    ...state.workspaces.map(({ id }): FindingScope => ({ kind: 'workspace', id })),
+    ...state.folders.map(({ id }): FindingScope => ({ kind: 'folder', id })),
+    { kind: 'all' },
+    { kind: 'unfiled' }
+  ]
+}
+function scopeLabel(value: FindingScope): string {
+  const label = findingScopeLabel(state, value)
+  return value.kind === 'workspace' ? `Workspace: ${label}` : value.kind === 'folder' ? `Folder: ${label}` : label
+}
+function updateScopedFindings(): void {
+  const control = $<HTMLSelectElement>('filter-scope')
+  const options = scopeOptions()
+  if (!options.some(option => scopeValue(option) === scopeValue(scope))) {
+    scope = { kind: 'workspace', id: state.activeWorkspaceId }
+    resetScopeSelection()
+  }
+  control.replaceChildren(...options.map(option => new Option(scopeLabel(option), scopeValue(option))))
+  control.value = scopeValue(scope)
+  control.title = control.selectedOptions[0].text
+  scopedFindings = inScope(state, scope)
+}
+function setFindingScope(next: FindingScope, open = false): void {
+  if (scopeValue(next) !== scopeValue(scope)) resetScopeSelection()
+  scope = next
+  updateScopedFindings()
+  renderPaneFilter()
+  renderQueue()
+  if (!open) return
+  if (state.chrome.zen) showZenFindings(true)
+  else if (state.chrome.sidebarHidden) {
+    act(async () => {
+      applyState(await api.saveChrome({ ...state.chrome, sidebarHidden: false }))
+      $('filter-scope').focus()
+    })
+  } else $('filter-scope').focus()
+}
+$('filter-scope').addEventListener('change', () => {
+  const next = scopeOptions().find(option => scopeValue(option) === $<HTMLSelectElement>('filter-scope').value)
+  if (next) setFindingScope(next)
+})
 function shownFindings(): Finding[] {
   const current = filter()
-  return state.findings.filter(finding => matchesFinding(finding, current))
+  return scopedFindings.filter(finding => matchesFinding(finding, current))
 }
 function renderPaneFilter(): void {
   const select = $<HTMLSelectElement>('filter-pane')
   const previous = select.value
-  const labels = new Map(state.panes.map(pane => [pane.id, pane.label]))
-  for (const finding of state.findings) {
-    if (finding.paneId && !labels.has(finding.paneId)) labels.set(finding.paneId, `${findingLabel(finding)} (removed)`)
+  const workspaceId = scope.kind === 'workspace' ? scope.id : undefined
+  const workspacePanes = workspaceId ? state.workspaces.find(item => item.id === workspaceId)?.panes ?? [] : []
+  const labels = new Map(workspacePanes.map(pane => [pane.id, pane.label]))
+  for (const finding of scopedFindings) {
+    if (!finding.paneId || labels.has(finding.paneId)) continue
+    const pane = knownPanes.get(finding.paneId)
+    labels.set(finding.paneId, pane?.label ?? `${findingLabel(finding)} (removed)`)
   }
   select.replaceChildren(new Option('All panes', ''))
   for (const [id, label] of labels) select.add(new Option(label, id))
   select.value = labels.has(previous) ? previous : ''
 }
 function renderBulk(): void {
-  const unsent = findingsToSend(state.findings).length
+  const unsent = findingsToSend(scopedFindings).length
   for (const id of ['count', 'count-collapsed', 'findings-toggle-count', 'zen-count']) $(id).textContent = String(unsent)
   $('selection-count').textContent = `${selected.size} selected`
   $('selection-count').title = 'Selection includes findings hidden by filters.'
   const sendCount = selected.size || unsent
-  const hint = `${selected.size ? 'Send selected findings, including selected archived findings.' : 'Send all unsent active findings, including those hidden by filters. Archived findings need explicit selection.'} Writes Markdown and screenshots locally; does not contact an agent.`
+  const scopeLabel = $('filter-scope').title
+  const hint = `${selected.size ? 'Send selected findings, including selected archived findings.' : 'Send all unsent active findings, including those hidden by filters. Archived findings need explicit selection.'} Scope: ${scopeLabel}. Writes Markdown and screenshots locally; does not contact an agent.`
   for (const [id, label] of [['copy-agent', 'Copy for agent'], ['copy-agent-collapsed', 'Copy for agent'], ['zen-copy', 'Copy for agent'], ['export', 'Export']]) {
     const control = $<HTMLButtonElement>(id)
     const name = `${label} (${sendCount})`
@@ -920,20 +1061,22 @@ function renderBulk(): void {
   }
   $<HTMLButtonElement>('clear-selection').disabled = selected.size === 0
   $<HTMLButtonElement>('select-shown').disabled = shownFindings().length === 0
-  const archivable = state.findings.filter(finding => !finding.archivedAt && selected.has(finding.id)).length
+  const archivable = scopedFindings.filter(finding => !finding.archivedAt && selected.has(finding.id)).length
   $<HTMLButtonElement>('archive-selection').disabled = archivable === 0
   $('archive-selection').textContent = 'Archive'
   $('archive-selection').title = `Archive selected active findings (${archivable})`
-  $<HTMLButtonElement>('archive-all-sent').disabled = !state.findings.some(finding => finding.exportedAt && !finding.archivedAt)
+  $<HTMLButtonElement>('archive-all-sent').disabled = !scopedFindings.some(finding => finding.exportedAt && !finding.archivedAt)
 }
 function renderQueue(): void {
   renderBulk()
   $('queue').replaceChildren()
+  const cardScope = scope
+  const groups = new Map<string | null, { host: HTMLElement; count: HTMLElement; total: number }>()
   const shown = shownFindings()
   if (!shown.length) {
     const empty = document.createElement('p')
     empty.className = 'hint'
-    empty.textContent = state.findings.length ? 'No findings match these filters.' : 'No findings yet. Pick an element in a pane, or add a general note.'
+    empty.textContent = scopedFindings.length ? 'No findings match these filters.' : 'No findings in this scope.'
     $('queue').append(empty)
   }
   for (const finding of [...shown].reverse()) {
@@ -956,7 +1099,7 @@ function renderQueue(): void {
     const dot = document.createElement('span')
     dot.className = 'role-dot'
     dot.setAttribute('aria-hidden', 'true')
-    dot.style.setProperty('--role-colour', state.panes.find(pane => pane.id === finding.paneId)?.colour ?? '#8493a8')
+    dot.style.setProperty('--role-colour', (finding.paneId && knownPanes.get(finding.paneId)?.colour) || '#8493a8')
     const title = document.createElement('h3')
     title.textContent = findingLabel(finding)
     title.title = findingLabel(finding)
@@ -1013,11 +1156,11 @@ function renderQueue(): void {
     }
     const controls = document.createElement('div')
     controls.className = 'finding-actions'
-    controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id); status('Finding copied. Its sent status is unchanged.') })))
-    if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id])))
+    controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, cardScope); status('Finding copied. Its sent status is unchanged.') })))
+    if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
     if (finding.archivedAt) controls.append(
       button('Restore', () => act(async () => {
-        const next = await api.restoreFindings([finding.id])
+        const next = await api.restoreFindings([finding.id], cardScope)
         selected.clear()
         applyState(next)
         status('Finding restored to the active list.')
@@ -1025,7 +1168,7 @@ function renderQueue(): void {
       button('Delete permanently', () => act(async () => {
         if (!confirm('Permanently delete this finding and its capture PNG, if any? Existing export folders will be kept.')) return
         try {
-          applyState(await api.deleteArchivedFindings([finding.id]))
+          applyState(await api.deleteArchivedFindings([finding.id], cardScope))
           status('Finding permanently deleted. Export folders were kept.')
         } catch (error) {
           applyState((await api.load()).state)
@@ -1034,17 +1177,35 @@ function renderQueue(): void {
       })))
     if (!finding.exportedAt && !finding.archivedAt) controls.append(
       button('Edit note', () => openNote(finding)),
-      button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id)); status('Finding deleted.') })))
+      button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id, cardScope)); status('Finding deleted.') })))
     card.append(controls)
-    $('queue').append(card)
+    if (scope.kind === 'folder' || scope.kind === 'all') {
+      let group = groups.get(finding.workspaceId)
+      if (!group) {
+        const item = state.workspaces.find(item => item.id === finding.workspaceId)
+        const label = item ? `${item.folderId ? `${folderPath(state.folders, item.folderId)} / ` : ''}${item.name}` : 'Unfiled notes'
+        const host = document.createElement('section')
+        host.setAttribute('aria-label', label)
+        const heading = document.createElement('h3')
+        heading.className = 'finding-group-heading'
+        const count = document.createElement('span')
+        heading.append(label, count)
+        host.append(heading)
+        $('queue').append(host)
+        group = { host, count, total: 0 }
+        groups.set(finding.workspaceId, group)
+      }
+      group.count.textContent = String(++group.total)
+      group.host.append(card)
+    } else $('queue').append(card)
   }
   $('export-result').hidden = !state.lastExport
   $('export-path').textContent = state.lastExport
   $('export-path').title = state.lastExport ?? ''
 }
-function archive(ids?: string[]): void {
+function archive(ids?: string[], actionScope = scope): void {
   act(async () => {
-    const next = ids ? await api.archiveFindings(ids) : await api.archiveAllSent()
+    const next = ids ? await api.archiveFindings(ids, actionScope) : await api.archiveAllSent(actionScope)
     selected.clear()
     applyState(next)
     status('Findings archived. Screenshots and export folders were kept.')
@@ -1053,19 +1214,26 @@ function archive(ids?: string[]): void {
 function send(kind: 'copy' | 'export'): void {
   if (sending) return
   const ids = selected.size ? [...selected] : undefined
+  const actionScope = scope
+  const scopeLabel = $('filter-scope').title
   sending = true
   renderBulk()
   act(async () => {
     try {
-      const next = kind === 'copy' ? await api.copyForAgent(ids) : await api.exportBatch(ids)
+      const next = kind === 'copy' ? await api.copyForAgent(ids, actionScope) : await api.exportBatch(ids, actionScope)
       selected.clear()
       applyState(next)
-      status(kind === 'copy' ? 'Copied for agent. Markdown and screenshots are saved in the export folder; findings marked sent.' : 'Batch exported. Markdown, JSON and PNGs are saved; findings marked sent.')
+      status(kind === 'copy'
+        ? `Copied for agent · ${scopeLabel}. Markdown and screenshots are saved in the export folder; findings marked sent.`
+        : `Batch exported · ${scopeLabel}. Markdown, JSON and PNGs are saved; findings marked sent.`)
     } finally { sending = false; renderBulk() }
   })
 }
-$('add-pane').addEventListener('click', () => openPane())
-$('first-pane').addEventListener('click', () => state.panes.length ? openPaneChoice('go') : openPane())
+for (const id of ['workspace-switcher-button', 'zen-workspaces', 'workspace-switcher-hint']) {
+  $(id).addEventListener('click', openSwitcher)
+}
+$('add-pane').addEventListener('click', openAddPane)
+$('first-pane').addEventListener('click', () => state.panes.length ? openPaneChoice('go') : openAddPane())
 const layoutMenu = $('layout-menu')
 const withCurrent = (action: (id: string) => void): void => { if (state.tiling.current) action(state.tiling.current) }
 const layoutAction = (label: string, action: () => void): HTMLButtonElement => button(label, () => { closeMenus(); action() })
@@ -1343,7 +1511,7 @@ function workspaceCommand(key: string): boolean {
     return !!match
   }
   if (workspaceGuide.open && key === '?') { workspaceGuide.close(); return true }
-  if (document.querySelector('dialog[open], .popup-menu:popover-open') || inlineNote) return false
+  if (library.isOpen() || document.querySelector('dialog[open], .popup-menu:popover-open') || inlineNote) return false
   const id = state.tiling.current
   const view = id ? views.get(id) : undefined
   const directionKey = ['h', 'j', 'k', 'l'].indexOf(key.toLowerCase())
@@ -1362,6 +1530,7 @@ function workspaceCommand(key: string): boolean {
   switch (key) {
     case 'Escape': leaveWorkspace(modeOrigin); break
     case 'i': case 'Enter': leaveWorkspace(id); break
+    case ' ': openSwitcher(); break
     case 'g': openPaneJump('go'); break
     case 'x': if (id) openPaneJump('swap'); break
     case '`': goToPrevious(); break
@@ -1370,7 +1539,7 @@ function workspaceCommand(key: string): boolean {
     case '=': changeTiles(tiling => ({ ...tiling, root: equalise(tiling.root) })); break
     case 'z': if (id) changeTiles(tiling => maximise(tiling, id)); break
     case 'C': case 'G': case 'F': usePreset(key === 'C' ? 'columns' : key === 'G' ? 'grid' : 'focus'); break
-    case 'a': if (state.panes.length < 16) openPane(); break
+    case 'a': openAddPane(); break
     case 'd': if (id) changeTiles(tiling => parkPane(tiling, id)); break
     case 'D': if (id) removePane(id); break
     case 'o': if (id) openUrl(id); break
@@ -1428,6 +1597,7 @@ $('pane-form').addEventListener('submit', event => {
     const previous = state.panes.find(item => item.id === id)
     if (wasEditing && !previous) throw new Error('This pane has been removed.')
     const pane: Pane = { id, session: id, width: 'fill', ...previous, label, startUrl, context, colour }
+    if (previous && previous.startUrl !== startUrl) delete pane.wakeUrl
     const bounds = workspaceBounds()
     const tiling = previous ? state.tiling : split
       ? checkedSplit(state.tiling, bounds, id, split.id, split.direction)
@@ -1441,9 +1611,10 @@ $('pane-form').addEventListener('submit', event => {
 $('note-form').addEventListener('submit', event => {
   event.preventDefault()
   const id = editingFinding!
+  const actionScope = editingFindingScope
   const note = $<HTMLTextAreaElement>('note-text').value
   act(async () => {
-    applyState(await api.editFinding(id, note))
+    applyState(await api.editFinding(id, note, actionScope))
     $<HTMLDialogElement>('note-dialog').close()
     status('Note saved.')
   })
@@ -1453,6 +1624,7 @@ function openGeneralNote(id?: string): void {
   pane.replaceChildren(new Option('No pane', ''))
   for (const item of state.panes) pane.add(new Option(item.label, item.id))
   pane.value = id ?? ''
+  $('general-heading').textContent = `General note · ${state.workspaces.find(item => item.id === state.activeWorkspaceId)!.name}`
   $<HTMLTextAreaElement>('general-text').value = ''
   $<HTMLDialogElement>('general-dialog').showModal()
   $<HTMLTextAreaElement>('general-text').focus()
@@ -1466,7 +1638,7 @@ $('general-form').addEventListener('submit', event => {
   act(async () => {
     applyState(await api.addGeneralNote(note, paneId))
     $<HTMLDialogElement>('general-dialog').close()
-    status('General note saved.')
+    status('General note saved to the current workspace.')
   })
 })
 $('sensitive').addEventListener('click', () => {
