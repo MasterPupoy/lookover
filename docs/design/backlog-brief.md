@@ -1,4 +1,4 @@
-# Design brief: tiling, workspaces, sharing and agent access
+# Design brief: tiling, workspaces, sharing, agent access and app icon
 
 Status: open for design exploration. Nothing here is scheduled or built. Product authority stays in [docs/product/intent.md](../product/intent.md) ("Backlog"); this brief explains the problems so design can start before engineering does.
 
@@ -88,14 +88,40 @@ Explore:
 - An activity view across all findings: "what did agents do since I last looked".
 - Error and conflict cases: an agent changes an item the reviewer is editing; an agent archives something the reviewer still needs.
 
+### 5. App icon and identity
+
+The current icon (`build/icon.png`, `build/icon.svg`) is an engineering placeholder: two role-coloured page panes with a check badge. The checkmark wrongly suggests "tests passed", and the detail is likely lost at 16–32px.
+
+What the icon should say: looking over live web pages side by side, one login per pane, and marking things on them. The name is **Lookover**. Avoid checkmarks or pass/fail symbols, generic browser or compass shapes, and anything resembling existing review tools such as Onlook or Agentation. The role palette and dark chrome are available but not required.
+
+Where it must work:
+
+- **macOS:** Dock, Finder, DMG window; follow Apple's current app-icon grid (1024 canvas, standard rounded-square margin).
+- **Windows:** taskbar, Start menu, installer, desktop shortcut, down to 16px.
+- **Linux:** application menus at 48–512px.
+- Recognisable at 16 and 32px; provide simplified small-size versions if the master does not hold up.
+
+Deliverables:
+
+1. Master SVG and a 1024×1024 PNG (they replace `build/icon.svg` and `build/icon.png`; the build derives the macOS and Windows formats).
+2. Hand-tuned 16, 32 and 48px PNGs where the master loses detail.
+3. A one-colour variant for a future menu-bar/tray icon and favicon.
+4. A wordmark (icon plus "Lookover") for the README.
+5. A 1280×640 social preview image for the GitHub repository.
+6. A short concept note with two or three alternatives considered.
+
+Rights: the repository is public under the MIT license. The icon must be original work, and the designer agrees it is released under the repository's license (or names other terms up front).
+
 ## What we'd like back
 
-For each of the four problems:
+For problems 1–4:
 
 - Flows for the main tasks (arrange panes by keyboard; create a workspace from the current panes; switch workspaces; export, then import on another machine; connect an agent, review what it did, disconnect it).
 - Key screens and states as PNG plus a static HTML mockup, the same format as [compact-layout](compact-layout/): default, empty, error, many items (16 panes, 50 workspaces), and the laptop-width case.
 - For tiling: a complete key map for workspace mode, with how the mode is entered, left and displayed.
 - A short note per problem with the options you considered, what you recommend, and what you'd test with users.
+
+For problem 5, the deliverables listed in its section.
 
 Use neutral demo data (`app.example.test`, `*.example.test` emails, made-up organisation names). Page content inside panes can be a stand-in.
 
