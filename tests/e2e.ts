@@ -17,7 +17,9 @@ const server = createServer((request, response) => {
     response.end(); return
   }
   response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-  response.end(`<!doctype html><html><head><title>Role fixture</title></head><body>
+  response.end(`<!doctype html><html><head><title>Role fixture</title>
+    ${url.searchParams.has('inline-layout') ? '<style>@media (min-width: 360px) and (max-width: 420px) { #action { position: relative; top: 48px } }</style>' : ''}
+    </head><body>
     <h1 id="role">${role}</h1>
     ${url.pathname === '/login' ? '<h2 id="login-title" aria-label="SYNTHETIC-ATTRIBUTE-SECRET">Login screen <code>SYNTHETIC-RECOVERY-CODE</code></h2>' : '<button id="action" style="margin:30px;padding:20px">Review action</button>'}
     <button id="edge-action" style="position:fixed;right:2px;bottom:2px">Edge action</button>
@@ -664,17 +666,17 @@ try {
   await relaunchedDraft.waitFor()
   assert((await relaunchedDraft.textContent())?.includes('Archived '))
   console.log('PASS permanent delete removes capture PNG but preserves exports; archive state survives relaunch with Active as default')
-  // Inline notes retain captures on dismissal and stay inside the picked guest.
+  // Inline notes stay adjacent to the selected element in the clipped, live guest.
   await page.locator('#filter-archive').selectOption('active')
   await setKeyboardShortcuts(false)
   for (const index of [2, 3]) await page.locator('.pane').nth(index).getByLabel('Viewport width').selectOption('fill')
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes.slice(2).every(pane => pane.width === 'fill')))
   const proofPane = page.locator('.pane').nth(0)
-  await proofPane.getByRole('textbox', { name: 'Page URL' }).fill(base)
+  await proofPane.getByRole('textbox', { name: 'Page URL' }).fill(`${base}/?inline-layout`)
   await proofPane.getByRole('textbox', { name: 'Page URL' }).press('Enter')
   const proofIds = await guestIds()
   await waitRole(proofIds[0], 'admin')
-  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('location.pathname === "/" && !!document.querySelector("#action")'))
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('location.search === "?inline-layout" && !!document.querySelector("#action")'))
   await proofPane.getByLabel('Viewport width').selectOption('fill')
   await pickElement(0, '#action')
   const inline = page.locator('#inline-note')
@@ -682,38 +684,62 @@ try {
   const regularFinding = await inline.getAttribute('data-finding-id')
   assert(regularFinding)
   assert.equal(await inline.getAttribute('data-pane-id'), (await page.evaluate(async () => (await window.review.load()).state)).panes[0].id)
-  const assertInlineBounds = async (selector: string, flipped: boolean): Promise<void> => {
-    const guest = await page.locator('webview').first().boundingBox()
-    const note = await inline.boundingBox()
-    const target = await guestValue(proofIds[0], `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height } })()`) as { x: number, y: number, width: number, height: number }
-    assert(guest && note && guest.width > 0 && guest.height > 0 && note.width > 0 && note.height > 0)
-    assert(note.x >= guest.x - 1 && note.y >= guest.y - 1 && note.x + note.width <= guest.x + guest.width + 1 && note.y + note.height <= guest.y + guest.height + 1, 'Inline note must be clamped to guest bounds')
-    if (flipped) assert(note.y + note.height <= guest.y + target.y + 1, 'Inline note must flip above a bottom-edge target')
-    else assert(note.y >= guest.y + target.y + target.height - 1 || note.y + note.height <= guest.y + target.y + 1 ||
-      note.x >= guest.x + target.x + target.width - 1 || note.x + note.width <= guest.x + target.x + 1, 'Inline note must be next to the target')
+  const assertInlineAdjacent = async (selector: string): Promise<void> => {
+    await page.waitForFunction(async selector => {
+      const webview = document.querySelector('webview') as Electron.WebviewTag
+      const workspace = document.getElementById('workspace')!
+      const pane = webview.getBoundingClientRect()
+      const clip = workspace.getBoundingClientRect()
+      const note = document.getElementById('inline-note')!.getBoundingClientRect()
+      const target = await webview.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
+      const x = pane.left + webview.clientLeft
+      const y = pane.top + webview.clientTop
+      const left = Math.max(clip.left, x)
+      const top = Math.max(clip.top, y)
+      const right = Math.min(clip.left + workspace.clientWidth, x + webview.clientWidth)
+      const bottom = Math.min(clip.top + workspace.clientHeight, y + webview.clientHeight)
+      const dx = Math.max(note.left - (x + target.right), x + target.left - note.right)
+      const dy = Math.max(note.top - (y + target.bottom), y + target.top - note.bottom)
+      return note.width > 0 && note.height > 0 &&
+        note.left >= left - 1 && note.top >= top - 1 && note.right <= right + 1 && note.bottom <= bottom + 1 &&
+        (dx >= 0 || dy >= 0) && Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) <= 16
+    }, selector, { timeout: 2000 })
   }
-  await assertInlineBounds('#action', false)
+  await assertInlineAdjacent('#action')
+  const fillTargetY = await guestValue(proofIds[0], 'document.querySelector("#action").getBoundingClientRect().y')
   await fixtureScreenshot('inline-note')
   await page.locator('#inline-note-text').fill('Inline shortcut proof')
   const notePaneWidth = (await proofPane.boundingBox())!.width
   await page.locator('#collapse-findings').click()
   await page.waitForFunction(width => document.querySelector('.pane')!.getBoundingClientRect().width > width, notePaneWidth)
   assert.equal(await page.locator('#inline-note-text').inputValue(), 'Inline shortcut proof')
-  await assertInlineBounds('#action', false)
+  await assertInlineAdjacent('#action')
   await page.locator('#expand-findings').click()
   await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  await proofPane.getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(async y => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript(
+    `innerWidth === 390 && document.querySelector('#action').getBoundingClientRect().y === ${y}`),
+    Number(fillTargetY) + 48, { timeout: 2000 })
+  assert.equal(await inline.getAttribute('data-finding-id'), regularFinding)
+  await assertInlineAdjacent('#action')
+  await fixtureScreenshot('inline-note-390')
+  assert.equal(await page.locator('#workspace').evaluate(workspace => { workspace.scrollLeft = 32; return workspace.scrollLeft }), 32)
+  await assertInlineAdjacent('#action')
+  await guestValue(proofIds[0], 'scrollTo(0, 60)')
+  assert.equal(await guestValue(proofIds[0], 'scrollY'), 60)
+  await assertInlineAdjacent('#action')
+  await guestValue(proofIds[0], 'scrollTo(0, 0)')
+  await page.locator('#workspace').evaluate(workspace => { workspace.scrollLeft = 0 })
+  assert.equal(await page.locator('#inline-note-text').inputValue(), 'Inline shortcut proof')
   await page.locator('#inline-note-text').focus()
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Enter`)
   await inline.waitFor({ state: 'hidden' })
   await page.waitForFunction(id => window.review.load().then(({ state }) => state.findings.find(finding => finding.id === id)?.note === 'Inline shortcut proof'), regularFinding)
-  await proofPane.getByLabel('Viewport width').selectOption('390')
-  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
   await pickElement(0, '#edge-action')
   await inline.waitFor({ state: 'visible' })
   const keptFinding = await inline.getAttribute('data-finding-id')
   assert(keptFinding && keptFinding !== regularFinding)
-  await assertInlineBounds('#edge-action', true)
-  await fixtureScreenshot('inline-note-390')
+  await assertInlineAdjacent('#edge-action')
   await page.locator('#inline-note-keep').click()
   await inline.waitFor({ state: 'hidden' })
   assert.equal((await page.evaluate(async id => (await window.review.load()).state.findings.find(finding => finding.id === id), keptFinding))?.note, '')
@@ -811,7 +837,7 @@ try {
   await page.waitForFunction(() => !document.body.classList.contains('zen'))
   await page.locator('#layout-preset').selectOption('columns')
   await page.waitForFunction(() => document.body.dataset.layout === 'columns')
-  console.log('PASS inline notes at Fill and 390px, zen guest/shell keys and mouse exit, live layout presets and relaunch persistence')
+  console.log('PASS inline note adjacency at Fill and 390px after live reflow and scrolling; zen controls, live layouts and relaunch persistence')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]

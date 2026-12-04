@@ -1,5 +1,5 @@
 import './style.css'
-import { chromeShortcuts, roleColours, type AppState, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
+import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
 import { findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { placeInlineNote } from './inline-note'
 
@@ -10,7 +10,7 @@ let state: AppState
 let guestPreload: string
 let editingPane: string | null = null
 let editingFinding: string | null = null
-let inlineFinding: string | null = null
+let inlineNote: { id: string; paneId: string; bbox: Box } | null = null
 let zenFindingsOpen = false
 let actions = Promise.resolve()
 let sending = false
@@ -74,6 +74,7 @@ function applyState(next: AppState): void {
   if (state && next.revision < state.revision) return
   state = next
   for (const id of selected) if (!state.findings.some(finding => finding.id === id)) selected.delete(id)
+  if (inlineNote && !state.findings.some(finding => finding.id === inlineNote?.id)) closeInlineNote()
   renderChrome()
   renderPanes()
   renderPaneFilter()
@@ -113,45 +114,48 @@ function openNote(finding: Finding): void {
   $<HTMLTextAreaElement>('note-text').focus()
 }
 function closeInlineNote(): void {
-  const finding = state.findings.find(item => item.id === inlineFinding)
-  inlineFinding = null
+  const view = inlineNote ? views.get(inlineNote.paneId) : undefined
+  inlineNote = null
   if ($('inline-note').matches(':popover-open')) $('inline-note').hidePopover()
-  const view = finding?.paneId ? views.get(finding.paneId) : undefined
-  if (view && !view.element.inert) view.pick.focus({ preventScroll: true })
+  if (view?.webview.isConnected) {
+    void view.webview.send('picker:clear').catch(() => {}) // The guest may be navigating away.
+    if (!view.element.inert) view.pick.focus({ preventScroll: true })
+  }
 }
 function positionInlineNote(): void {
-  if (!inlineFinding) return
-  const finding = state.findings.find(item => item.id === inlineFinding)
-  const view = finding?.paneId ? views.get(finding.paneId) : undefined
-  if (!finding || finding.kind !== 'element' || !view || view.element.inert) { closeInlineNote(); return }
-  const rect = view.webview.getBoundingClientRect()
-  const workspace = $('workspace').getBoundingClientRect()
-  const left = Math.max(workspace.left, rect.left)
-  const top = Math.max(workspace.top, rect.top + view.webview.clientTop)
-  const bounds = { x: left, y: top, width: Math.min(workspace.right, rect.right) - left, height: Math.min(workspace.bottom, rect.bottom) - top }
+  if (!inlineNote) return
+  const view = views.get(inlineNote.paneId)
+  if (!view || view.element.inert) { closeInlineNote(); return }
+  const { webview } = view
+  const rect = webview.getBoundingClientRect()
+  const x = rect.left + webview.clientLeft
+  const y = rect.top + webview.clientTop
+  const workspace = $('workspace')
+  const clip = workspace.getBoundingClientRect()
+  const left = Math.max(clip.left, x)
+  const top = Math.max(clip.top, y)
+  const bounds = {
+    x: left, y: top,
+    width: Math.min(clip.left + workspace.clientWidth, x + webview.clientWidth) - left,
+    height: Math.min(clip.top + workspace.clientHeight, y + webview.clientHeight) - top
+  }
   if (bounds.width <= 12 || bounds.height <= 12) { closeInlineNote(); return }
   const overlay = $('inline-note')
   overlay.style.width = `${Math.min(320, bounds.width - 12)}px`
   overlay.style.maxHeight = `${bounds.height - 12}px`
-  const scaleX = view.webview.clientWidth / (finding.viewport.width || 1)
-  const scaleY = view.webview.clientHeight / (finding.viewport.height || 1)
-  const anchor = {
-    x: rect.left + finding.bbox.x * scaleX,
-    y: rect.top + view.webview.clientTop + finding.bbox.y * scaleY,
-    width: finding.bbox.width * scaleX,
-    height: finding.bbox.height * scaleY
-  }
+  const { bbox } = inlineNote
+  const anchor = { ...bbox, x: x + bbox.x, y: y + bbox.y }
   const position = placeInlineNote(anchor, bounds, { width: overlay.offsetWidth, height: overlay.offsetHeight })
   overlay.style.left = `${position.x}px`
   overlay.style.top = `${position.y}px`
 }
 function openInlineNote(finding: Finding): void {
   if (finding.kind !== 'element') return
-  if (inlineFinding) {
+  if (inlineNote) {
     $<HTMLTextAreaElement>('inline-note-text').focus()
     return
   }
-  inlineFinding = finding.id
+  inlineNote = { id: finding.id, paneId: finding.paneId, bbox: finding.bbox }
   const overlay = $('inline-note')
   overlay.dataset.findingId = finding.id
   overlay.dataset.paneId = finding.paneId
@@ -234,13 +238,14 @@ function createPane(pane: Pane): PaneView {
   menuContext.className = 'menu-context'
   const webview = document.createElement('webview') as Electron.WebviewTag
   let ready = false
+  let pageGeneration = 0
   const resetPicker = (): void => {
     pick.setAttribute('aria-pressed', 'false')
     pick.textContent = 'Pick'
     pick.setAttribute('aria-label', 'Pick element')
   }
   const pick = button('Pick', () => void run(async () => {
-    if (inlineFinding) { $<HTMLTextAreaElement>('inline-note-text').focus(); status('Save or dismiss the current note before picking again.'); return }
+    if (inlineNote) { $<HTMLTextAreaElement>('inline-note-text').focus(); status('Save or dismiss the current note before picking again.'); return }
     const active = pick.getAttribute('aria-pressed') !== 'true'
     webview.send('picker:set', active, state.sensitivePaths)
     pick.setAttribute('aria-pressed', String(active))
@@ -325,7 +330,10 @@ function createPane(pane: Pane): PaneView {
     pick.disabled = false
   }))
   webview.addEventListener('did-start-navigation', event => {
-    if (event.isMainFrame && inlineFinding && $('inline-note').dataset.paneId === pane.id) closeInlineNote()
+    if (event.isMainFrame) {
+      pageGeneration++
+      if (inlineNote?.paneId === pane.id) closeInlineNote()
+    }
     if (event.isMainFrame && !event.isInPlace) { ready = false; pick.disabled = true; resetPicker() }
   })
   const navigated = (): void => {
@@ -345,18 +353,35 @@ function createPane(pane: Pane): PaneView {
   webview.addEventListener('ipc-message', event => {
     if (event.channel === 'picker:cancel') { resetPicker(); status('Pick mode cancelled.'); return }
     if (event.channel === 'picker:error') { resetPicker(); status('Could not capture this element.', true); return }
+    if (event.channel === 'picker:anchor') {
+      const [id, x, y, width, height] = event.args
+      if (!inlineNote || inlineNote.paneId !== pane.id || inlineNote.id !== id ||
+          ![x, y, width, height].every(Number.isFinite) || width < 0 || height < 0) return
+      inlineNote.bbox = { x, y, width, height }
+      positionInlineNote()
+      return
+    }
     if (event.channel !== 'picker:selection') return
     pick.disabled = true
+    const capturedPage = pageGeneration
     act(async () => {
+      let noteId: string | undefined
       try {
         const previousIds = new Set(state.findings.map(finding => finding.id))
         const next = await api.capture(pane.id, webview.getWebContentsId(), event.args[0] as Selection)
         applyState(next)
         const finding = next.findings.find(item => !previousIds.has(item.id) && item.paneId === pane.id)
-        if (finding) openInlineNote(finding)
-        status('Finding captured. Add a note beside the element, or keep it without a note.')
+        if (finding && capturedPage === pageGeneration) {
+          openInlineNote(finding)
+          if (inlineNote?.id === finding.id) noteId = finding.id
+        }
+        status(noteId ? 'Finding captured. Add a note beside the element, or keep it without a note.' : 'Finding captured.')
       } finally {
-        if (views.has(pane.id)) { webview.send('picker:clear'); resetPicker(); pick.disabled = !ready }
+        if (views.has(pane.id)) {
+          webview.send('picker:clear', noteId)
+          resetPicker()
+          pick.disabled = !ready
+        }
       }
     })
   })
@@ -757,16 +782,16 @@ window.addEventListener('resize', closeMenus)
 $('inline-note-keep').addEventListener('click', closeInlineNote)
 $('inline-note-form').addEventListener('submit', event => {
   event.preventDefault()
-  const id = inlineFinding
+  const id = inlineNote?.id
   if (!id) return
   const note = $<HTMLTextAreaElement>('inline-note-text').value
   act(async () => {
     try {
       applyState(await api.editFinding(id, note))
-      if (inlineFinding === id) closeInlineNote()
+      if (inlineNote?.id === id) closeInlineNote()
       status('Note saved.')
     } catch (error) {
-      if (inlineFinding === id) $('inline-note-error').textContent = error instanceof Error ? error.message : 'Could not save the note.'
+      if (inlineNote?.id === id) $('inline-note-error').textContent = error instanceof Error ? error.message : 'Could not save the note.'
       throw error
     }
   })
@@ -785,7 +810,7 @@ document.addEventListener('keydown', event => {
   if (!state || event.defaultPrevented || event.repeat || event.isComposing) return
   if (event.key === 'Escape' && state.chrome.zen && !document.querySelector('dialog[open], .popup-menu:popover-open')) {
     event.preventDefault()
-    if (inlineFinding) closeInlineNote()
+    if (inlineNote) closeInlineNote()
     else if (zenFindingsOpen) showZenFindings(false)
     else toggleChrome('zen')
     return

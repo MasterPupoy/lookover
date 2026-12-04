@@ -9,17 +9,16 @@ export function placeInlineNote(anchor: Box, bounds: Box, size: { width: number;
   const width = Math.min(size.width, right - left)
   const height = Math.min(size.height, bottom - top)
   const gap = 8
-  let x = anchor.x + anchor.width + gap
-  let y = anchor.y
-  if (x + width > right) {
-    x = anchor.x - gap - width
-    if (x < left) {
-      x = anchor.x
-      y = anchor.y + anchor.height + gap
-      if (y + height > bottom) y = anchor.y - gap - height
-    }
-  }
-  if (y + height > bottom) y = anchor.y - gap - height
+  const after = anchor.x + anchor.width + gap
+  const before = anchor.x - gap - width
+  const below = anchor.y + anchor.height + gap
+  const above = anchor.y - gap
+  const side = after + width <= right ? after : before >= left ? before : null
+  const x = side ?? anchor.x
+  // A side placement stays alongside the element; only its cross-axis is clamped.
+  const y = side !== null ? anchor.y
+    : below + height <= bottom || bottom - below >= above - top ? below
+    : above - height
   return {
     x: Math.max(left, Math.min(x, right - width)),
     y: Math.max(top, Math.min(y, bottom - height)),

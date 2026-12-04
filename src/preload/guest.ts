@@ -8,9 +8,14 @@ let locked = false
 let outline: HTMLDivElement | null = null
 let shield: HTMLDivElement | null = null
 let sensitivePaths = defaultSensitivePaths
+let noteTarget: Element | undefined
+let noteTracking: AbortController | undefined
 function clear(): void {
   picking = false
   locked = false
+  noteTracking?.abort()
+  noteTracking = undefined
+  noteTarget = undefined
   outline?.remove()
   outline = null
   shield?.remove()
@@ -73,7 +78,26 @@ ipcRenderer.on('picker:set', (_, active: boolean, paths: string[] = defaultSensi
     document.documentElement.append(shield)
   }
 })
-ipcRenderer.on('picker:clear', clear)
+ipcRenderer.on('picker:clear', (_, noteId?: string) => {
+  const target = noteTarget
+  clear()
+  if (!noteId || !target) return
+  // Track the same live element, without searching the page again or reading its content.
+  noteTracking = new AbortController()
+  const { signal } = noteTracking
+  let previous: DOMRect | undefined
+  const reportAnchor = (): void => {
+    if (!target.isConnected) return
+    const rect = target.getBoundingClientRect()
+    if (previous && rect.x === previous.x && rect.y === previous.y &&
+        rect.width === previous.width && rect.height === previous.height) return
+    previous = rect
+    ipcRenderer.sendToHost('picker:anchor', noteId, rect.x, rect.y, rect.width, rect.height)
+  }
+  window.addEventListener('resize', reportAnchor, { signal })
+  window.addEventListener('scroll', reportAnchor, { capture: true, signal })
+  reportAnchor()
+})
 function pickTarget(event: Event): Element | undefined {
   if (!(event instanceof MouseEvent)) return undefined
   return document.elementsFromPoint(event.clientX, event.clientY).find(element => element !== shield && element !== outline)
@@ -94,6 +118,7 @@ for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click',
       try {
         highlight(element)
         const selection = capture(element)
+        noteTarget = element
         locked = true
         // The host captures after Chromium has painted the frozen outline.
         requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.sendToHost('picker:selection', selection)))
