@@ -1,4 +1,4 @@
-# Design brief: tiling, workspaces and sharing
+# Design brief: tiling, workspaces, sharing and agent access
 
 Status: open for design exploration. Nothing here is scheduled or built. Product authority stays in [docs/product/intent.md](../product/intent.md) ("Backlog"); this brief explains the problems so design can start before engineering does.
 
@@ -70,11 +70,29 @@ Explore:
 - After import: making it obvious which panes need the reviewer to log in, and with which role (from the pane's context text).
 - Environments: the same scenario against different hosts (local, staging, a demo). Whether a workspace has a base URL a peer can change in one place, as Postman's environments do.
 
+### 4. Agent access to findings, with an audit trail
+
+Reviewers want their own coding agent (running outside the app) to read their findings and manage them: pick up an item, create an issue for it or hand it to other agents, then report back. Creating issues and dispatching work is the agent's job; the app only exposes the items and records what the agent did.
+
+First scope is read, write and audit:
+
+- **Read:** the agent lists and filters findings and opens one with its pane context and screenshot.
+- **Write:** the agent changes an item's state (for example taken, resolved), attaches a reply or a link (such as the issue it created), archives or restores. The reviewer's own note is never rewritten by an agent.
+- **Audit:** every agent action becomes an event on the finding: which agent, when, what changed, before and after.
+
+Explore:
+
+- Connecting and disconnecting an agent: where it lives (More menu? a status in the app bar?), what the reviewer sees while an agent is connected, and how to cut it off at once.
+- How agent activity shows on a card and in the rail without noise: a state badge, a link, a reply, an expandable history. Telling "my action" apart from "an agent's action" at a glance.
+- Filtering by agent state (taken, resolved) next to today's sent/archived filters, and how these states relate (can a resolved item be unsent?).
+- An activity view across all findings: "what did agents do since I last looked".
+- Error and conflict cases: an agent changes an item the reviewer is editing; an agent archives something the reviewer still needs.
+
 ## What we'd like back
 
-For each of the three problems:
+For each of the four problems:
 
-- Flows for the main tasks (arrange panes by keyboard; create a workspace from the current panes; switch workspaces; export, then import on another machine).
+- Flows for the main tasks (arrange panes by keyboard; create a workspace from the current panes; switch workspaces; export, then import on another machine; connect an agent, review what it did, disconnect it).
 - Key screens and states as PNG plus a static HTML mockup, the same format as [compact-layout](compact-layout/): default, empty, error, many items (16 panes, 50 workspaces), and the laptop-width case.
 - For tiling: a complete key map for workspace mode, with how the mode is entered, left and displayed.
 - A short note per problem with the options you considered, what you recommend, and what you'd test with users.
@@ -83,4 +101,4 @@ Use neutral demo data (`app.example.test`, `*.example.test` emails, made-up orga
 
 ## Out of scope
 
-Accounts or cloud sync, real-time collaboration, saving or sharing logins, running tests automatically, and an AI agent inside the app.
+Accounts or cloud sync, real-time collaboration, saving or sharing logins, running tests automatically, an AI agent inside the app, and agents controlling pages or reading logins.
