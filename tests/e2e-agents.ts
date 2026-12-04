@@ -159,8 +159,10 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     return new URL(view.getURL()).pathname === '/proof-agent'
   }, admin.id)
   const inputPoint = await fixture.guestValue(adminGuest, `(() => {
-    const bounds = document.querySelector('#fixture-input').getBoundingClientRect();
-    return { x: (bounds.left + bounds.width / 2) / innerWidth, y: (bounds.top + bounds.height / 2) / innerHeight };
+    const input = document.querySelector('#fixture-input');
+    input.style.background = '#53a71e';
+    const bounds = input.getBoundingClientRect();
+    return { x: (bounds.right - 12) / innerWidth, y: (bounds.top + bounds.height / 2) / innerHeight };
   })()`) as { x: number; y: number }
   const resolved = await capture(admin.id, '#action', 'Review button needs clearer copy')
   const taken = await note('Check the viewer empty state')
@@ -273,9 +275,10 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
       const offset = (Math.floor(point.y * height) * width + Math.floor(point.x * width)) * 4
       return image.toBitmap().subarray(offset, offset + 4).toString('hex')
     }, { data: cliShow.screenshot.data, point: inputPoint })
-    assert.equal(controlPixel, '291d14ff', 'Agent capture masks synthetic input pixels')
+    assert.equal(controlPixel, '1ea753ff', 'Agent PNG retains visible synthetic input pixels')
+    assert(Buffer.from(cliShow.screenshot.data, 'base64').equals(await readFile(join(data, 'captures', `${resolved.id}.png`))))
     assert.doesNotMatch(JSON.stringify(cliShow.finding), /SYNTHETIC-AGENT-QUERY|synthetic-secret/)
-    console.log('PASS Agent PNG masks input pixels and returned finding omits query strings and input values')
+    console.log('PASS Agent receives unchanged in-scope PNG pixels; finding fields omit query strings and input values')
     assert.equal((await stat(sessionFile)).mode & 0o777, 0o600)
     const sessionText = await readFile(sessionFile, 'utf8')
     const cached = JSON.parse(sessionText) as { endpoint: string; id: string }

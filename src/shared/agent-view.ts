@@ -21,6 +21,6 @@ export function agentFinding(state: AppState, finding: Finding) {
   if (finding.kind === 'general') return context
   return {
     ...context, url: sensitivePageUrl(finding.url), selector: finding.selector, tag: finding.tag,
-    screenshot: finding.agentSafeScreenshot ? 'available' as const : 'not shared: legacy capture' as const
+    screenshot: 'available' as const
   }
 }

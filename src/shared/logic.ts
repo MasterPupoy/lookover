@@ -120,7 +120,6 @@ export function prepareExport(findings: Finding[], panes: Pane[]): { findings: F
   const records = findings.map(original => {
     const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
     const { paneSnapshot, ...record } = finding
-    if (record.kind === 'element') delete record.agentSafeScreenshot
     if (finding.paneId) {
       const live = panes.find(pane => pane.id === finding.paneId)
       const snapshot: PaneSnapshot = live ? { id: live.id, label: live.label, context: live.context }

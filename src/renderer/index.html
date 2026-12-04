@@ -204,7 +204,7 @@
       <p id="agent-config-unavailable" class="agent-box hint">The local agent endpoint is unavailable.</p>
       <h3 class="agent-eyebrow">3 · Approve it when it connects</h3>
       <p class="agent-box hint">When an agent connects, Lookover asks you to approve its access to a workspace or folder before it can read anything.</p>
-      <p class="agent-privacy"><strong>Agents get findings only:</strong> notes, pane context, URLs, selectors and allowed screenshots. Never credentials, live pages, input values, sessions, cookies or control of a page.</p>
+      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages, cookies, browser sessions or page control. Screenshots are unmasked and can show anything visible on the page, including typed values.</p>
       <p id="agent-settings-message" class="agent-message" role="status"></p>
     </div>
     <footer class="agent-modal-footer">
@@ -222,7 +222,7 @@
       </dl>
       <label for="agent-approval-scope">Agent access scope</label>
       <select id="agent-approval-scope"></select>
-      <p class="agent-privacy"><strong>Agents get findings only.</strong> They never get credentials or access to live pages and cannot change your note.</p>
+      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages or change your note. Screenshots are unmasked and can show typed values and other visible content.</p>
       <p id="agent-approval-error" class="note-error" role="alert"></p>
     </div>
     <footer class="agent-modal-footer">

@@ -162,7 +162,9 @@ Operator decisions, verbatim (2026-12-04):
 
 The first scope is read, write and an append-only audit of findings. Approved agents can list and fetch findings in scope with their approved capture context; manage permission adds take, release, resolve with reply and optional link, and archive. Only the reviewer can reopen, take back, restore or edit the reviewer's note. Reading an unsent finding moves it to Sent; the line is Not sent → Sent → Taken → Resolved, with archive separate. The audit records who, when, what, before and after; the reviewer can inspect a card's history or scoped activity.
 
-Agents never receive credentials, cookies, live site data, input values, access to browser sessions or page control. Sensitive-path findings stay minimal. They cannot change the reviewer's note text. Copy and export remain available without connecting an agent.
+Agents never get access to credentials or input values as fields, cookies, live site data, browser sessions or page control. Sensitive-path findings stay minimal. Agents cannot change the reviewer's note text. Copy and export remain available without connecting an agent.
+
+> No masking anywhere; agents see what you see (typed values can show in pixels).
 
 Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agents creating findings, credential/login management, workspace import/export and cloud services are out of scope. Credential/login management remains last.
 

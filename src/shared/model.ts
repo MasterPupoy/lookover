@@ -73,7 +73,6 @@ export interface ElementFinding extends Selection, FindingBase {
   paneId: string
   role: string
   screenshot: string
-  agentSafeScreenshot?: true
 }
 export interface GeneralFinding extends FindingBase {
   kind: 'general'

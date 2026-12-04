@@ -62,7 +62,6 @@ const legacyElementFinding = selectionSchema.extend({
   ...findingBase, kind: z.literal('element').default('element'),
   paneId, role: z.string().max(120),
   screenshot: z.string().regex(/^(?:[a-f0-9-]{36}\.png|skipped: sensitive path)$/),
-  agentSafeScreenshot: z.literal(true).optional()
 })
 const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()

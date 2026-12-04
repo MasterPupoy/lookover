@@ -1091,11 +1091,9 @@ async function proveExistingFixture(): Promise<void> {
   await application!.close(); application = undefined
   const oldPanes = oldState.panes.map((pane, index) => ({ ...pane, hidden: index === 2 }))
   const { revision, sensitivePaths, lastExport, chrome } = oldState
-  const oldFindings = oldState.findings.map(item => {
-    const { workspaceId: _workspaceId, sentAt: _sentAt, takenBy: _takenBy, resolution: _resolution, history: _history, ...finding } = item
-    if (finding.kind === 'element') delete finding.agentSafeScreenshot
-    return finding
-  })
+  const oldFindings = oldState.findings.map(({
+    workspaceId: _workspaceId, sentAt: _sentAt, takenBy: _takenBy, resolution: _resolution, history: _history, ...finding
+  }) => finding)
   await writeFile(join(userData, 'state.json'), JSON.stringify({
     revision, sensitivePaths, lastExport, panes: oldPanes, layout: 'focus', focusPaneId: IDs[1], chrome: { ...chrome, zen: false },
     findings: oldFindings

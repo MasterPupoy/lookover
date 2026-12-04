@@ -72,14 +72,13 @@ test('agent projection never exposes raw capture fields, local paths, or sensiti
     ...general, kind: 'element', paneId: 'admin', role: 'Admin',
     url: 'https://app.example.test/request?filter=synthetic#details', title: 'Site title', selector: '#approve', tag: 'button',
     text: 'Captured site text', attrs: { href: '/site-attribute' }, bbox: { x: 0, y: 0, width: 2, height: 2 },
-    viewport: { width: 500, height: 500 }, screenshot: `${general.id}.png`, agentSafeScreenshot: true,
+    viewport: { width: 500, height: 500 }, screenshot: `${general.id}.png`,
     paneSnapshot: { id: 'admin', label: 'Admin', context: 'Test context' }
   }
   const record = agentFinding(withFinding, finding)
   expect(record).toMatchObject({ screenshot: 'available', url: 'https://app.example.test/request', paneContext: 'Test context' })
-  for (const field of ['title', 'text', 'attrs', 'bbox', 'viewport', 'agentSafeScreenshot']) expect(record).not.toHaveProperty(field)
+  for (const field of ['title', 'text', 'attrs', 'bbox', 'viewport']) expect(record).not.toHaveProperty(field)
   const sensitive = agentFinding(withFinding, { ...finding, url: 'https://app.example.test/login?secret=synthetic' })
   expect(sensitive).toMatchObject({ screenshot: 'skipped: sensitive path', note: general.note })
   for (const field of ['url', 'selector', 'paneId', 'paneContext', 'role']) expect(sensitive).not.toHaveProperty(field)
-  expect(agentFinding(withFinding, { ...finding, agentSafeScreenshot: undefined })).toMatchObject({ screenshot: 'not shared: legacy capture' })
 })

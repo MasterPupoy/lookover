@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto'
 import { findingStage, recordFindingChanges, saveReviewerNote } from '../shared/agent-findings'
 import { agentCommandSchema, agentCursorSchema, agentLinkSchema, noteConflictSchema, reviewerFindingActionSchema } from '../shared/agent-schema'
 import { AgentServer } from './agent-server'
-import { captureMask, maskedPng } from './capture-mask'
 import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, livePaneCount, replaceActiveLayout, requirePaneBudget, storedState } from '../shared/library'
 import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl } from '../shared/logic'
 import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
@@ -234,20 +233,16 @@ async function capture(rawPaneId: unknown, rawGuestId: unknown, raw: unknown): P
   let screenshot = 'skipped: sensitive path'
   if (!sensitive) {
     if (!await geometryMatches(guest, selection)) throw new Error('Page layout changed; pick the element again.')
-    const mask = await captureMask(guest)
     const image = await guest.capturePage()
     if (guest.isDestroyed() || guest.getURL() !== currentUrl || isSensitive(guest.getURL(), state.sensitivePaths))
       throw new Error('Page changed during capture; pick the element again.')
     if (!await geometryMatches(guest, selection)) throw new Error('Page layout changed during capture; pick the element again.')
-    if (JSON.stringify(mask) !== JSON.stringify(await captureMask(guest)))
-      throw new Error('Page controls changed during capture; pick the element again.')
     screenshot = `${id}.png`
-    await writeFile(join(captureDir, screenshot), maskedPng(image, mask), { mode: 0o600 })
+    await writeFile(join(captureDir, screenshot), image.toPNG(), { mode: 0o600 })
   }
   const finding: ElementFinding = {
     ...selection, kind: 'element', workspaceId: state.activeWorkspaceId, timestamp: new Date().toISOString(), id, paneId: pane.id,
-    role: pane.label, note: '', screenshot, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context },
-    ...(sensitive ? {} : { agentSafeScreenshot: true as const })
+    role: pane.label, note: '', screenshot, paneSnapshot: { id: pane.id, label: pane.label, context: pane.context }
   }
   try {
     return await persist({ ...state, findings: [...state.findings, finding] })
