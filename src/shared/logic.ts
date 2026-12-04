@@ -163,7 +163,7 @@ export function initialState(): AppState {
   return {
     revision: 0, panes: [], findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
     chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false,
-      workspaceShortcuts: false, workspaceChord: defaultWorkspaceChord },
+      workspaceShortcuts: false, workspaceChord: defaultWorkspaceChord, pickByLetter: false },
     tiling: emptyTiling()
   }
 }

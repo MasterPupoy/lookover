@@ -87,10 +87,10 @@ kbd { display: inline-block; min-width: 19px; padding: 1px 4px; border: 1px soli
 .workspace-mode .app-header { box-shadow: inset 0 -2px #edf2f9; }
 .workspace-mode .pane.current { outline: 3px solid #edf2f9; outline-offset: -3px; }
 .workspace-mode .pane:not(.current)::after { content: ''; position: absolute; inset: 0; z-index: 2; background: #101a2980; pointer-events: none; }
-#workspace-hints { position: fixed; z-index: 4; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 20px); padding: 6px 10px; border: 1px solid #b2c0d4; border-radius: 10px; background: #1b2533; color: #d6dfed; box-shadow: 0 5px 18px #0006; font-size: 12px; }
-#workspace-hints button { min-height: 20px; padding: 0; border: 0; background: transparent; color: inherit; }
-#workspace-hints button:hover { color: white; }
-body.zen #workspace-hints { bottom: 52px; }
+#workspace-hints, #letter-picker-hints { position: fixed; z-index: 4; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 20px); padding: 6px 10px; border: 1px solid #b2c0d4; border-radius: 10px; background: #1b2533; color: #d6dfed; box-shadow: 0 5px 18px #0006; font-size: 12px; }
+:is(#workspace-hints, #letter-picker-hints) button { min-height: 20px; padding: 0; border: 0; background: transparent; color: inherit; }
+:is(#workspace-hints, #letter-picker-hints) button:hover { color: white; }
+body.zen :is(#workspace-hints, #letter-picker-hints) { bottom: 52px; }
 #workspace-guide { width: min(980px, 96vw); padding: 16px; }
 #workspace-guide header, #workspace-guide footer { display: flex; gap: 8px; align-items: center; }
 #workspace-guide header span, #workspace-guide footer span { font-size: 11px; color: #b2c0d4; }
@@ -101,7 +101,7 @@ body.zen #workspace-hints { bottom: 52px; }
 #workspace-guide dt { display: flex; flex-wrap: wrap; align-items: start; gap: 3px; }
 #workspace-guide dd { margin: 0; }
 #workspace-guide footer { justify-content: space-between; border-top: 1px solid #526079; padding-top: 10px; }
-#change-workspace-chord, #toggle-workspace-shortcuts { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#change-workspace-chord, #toggle-workspace-shortcuts, #toggle-letter-picker { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 #workspace-chord-error { color: #ffbcac; min-height: 1.5em; }
 .pane-chip .chip-key { display: none; }
 .workspace-mode .pane-chip .chip-key { display: inline-block; }

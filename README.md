@@ -7,6 +7,7 @@ A small desktop workspace for reviewing live web pages with coding agents.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for an agent.
 - Resize tiles, park panes offscreen without reloading, and maximise a pane without losing the layout behind it.
 - Use zen mode for more page space while keeping Pick and findings actions within reach. App-wide keyboard shortcuts are optional and off by default.
+- Enable Workspace mode separately to arrange live panes with vim-style keys. Cmd/Ctrl+J (rebindable) or F6 enters; `?` opens the key map, `g` jumps to a pane, and Esc returns to the page. Element picking by letter is another opt-in.
 
 ![Two role sessions and screenshot findings in the synthetic review fixture](docs/screenshot.png)
 

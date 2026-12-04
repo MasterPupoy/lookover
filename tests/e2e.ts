@@ -1021,6 +1021,7 @@ try {
   await workspaceScreenshot('workspace-mode')
   await nativeKey('J', [primaryModifier])
   await workspaceVisible(false)
+  await workspaceScreenshot('page-mode')
   assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6', 'j'])
 
   await nativeKey('F6', [], adminGuest)
@@ -1117,9 +1118,9 @@ try {
   assert(targetLetter)
   await page.keyboard.press(targetLetter)
   await page.waitForFunction(id => {
-    const pane = [...document.querySelectorAll<HTMLElement>('.pane')].find(pane => pane.querySelector('webview')?.getWebContentsId() === id)
+    const pane = [...document.querySelectorAll<HTMLElement>('.pane.current')].find(pane => pane.dataset.paneId === id)
     return !!pane && pane.style.left !== '0px'
-  }, adminGuest)
+  }, admin.id)
   await page.keyboard.press('1')
   await waitCurrent(admin.id)
   await page.keyboard.press('2')
@@ -1129,6 +1130,81 @@ try {
   assert.deepEqual(await guestIds(), workspaceGuests)
   assert.equal(await guestValue(jumpGuest, 'window.jumpMarker'), 'same document')
   console.log('PASS workspace letter, numbered and previous-pane jumps preserve live guests and parked placement')
+
+  const viewerGuest = workspaceGuests[1]
+  const hintsPresent = (id: number) => guestValue(id, '!!document.querySelector("[data-lookover-hints]")')
+  const waitHints = async (id: number, expected: boolean) => {
+    const screen = page.locator('#letter-picker-hints')
+    await screen.waitFor({ state: expected ? 'visible' : 'hidden' })
+    const deadline = Date.now() + 3000
+    while (await hintsPresent(id) !== expected) {
+      if (Date.now() >= deadline) throw new Error(`Element hints did not ${expected ? 'appear' : 'clear'}`)
+      await delay(25)
+    }
+  }
+  await nativeKey('F6', [], viewerGuest)
+  await workspaceVisible(true)
+  await page.keyboard.press('f')
+  assert.equal((await stateNow()).chrome.pickByLetter, false)
+  assert.equal(await hintsPresent(viewerGuest), false)
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-letter-picker').click()
+  await page.locator('#workspace-letter-pick').waitFor()
+  await page.keyboard.press('Escape')
+  await workspaceVisible(false)
+  await paneMenu(1, 'Pick by letter')
+  await waitHints(viewerGuest, true)
+  assert.equal(await hintsPresent(adminGuest), false)
+  await workspaceScreenshot('pick-by-letter')
+  await page.keyboard.press('Escape')
+  await waitHints(viewerGuest, false)
+  await workspaceVisible(true)
+  await page.keyboard.press('f')
+  await waitHints(viewerGuest, true)
+  await page.keyboard.press('p')
+  await waitHints(viewerGuest, false)
+  await page.locator('.pane').nth(1).getByRole('button', { name: 'Cancel picking', exact: true }).click()
+  await page.keyboard.press('f')
+  await waitHints(viewerGuest, true)
+  const beforePick = (await stateNow()).findings.length
+  const clicksBeforePick = await guestValue(viewerGuest, 'window.clicks')
+  await page.keyboard.press('b')
+  await page.locator('#inline-note').waitFor()
+  const picked = (await stateNow()).findings.at(-1)!
+  assert.equal((await stateNow()).findings.length, beforePick + 1)
+  assert(picked.kind === 'element' && picked.selector === '#action')
+  assert(picked.screenshot?.endsWith('.png'))
+  assert.equal(await guestValue(viewerGuest, 'window.clicks'), clicksBeforePick)
+  assert.equal(await hintsPresent(viewerGuest), false)
+  await page.locator('#inline-note-keep').click()
+  await page.keyboard.press('o')
+  await page.locator('#workspace-url-input').fill(`${base}/login?token=SYNTHETIC-LETTER-TOKEN`)
+  await page.locator('#workspace-url-input').press('Enter')
+  await page.waitForFunction(() => {
+    const pick = document.querySelector<HTMLButtonElement>('.pane.current .pick')
+    const url = document.querySelector<HTMLInputElement>('.pane.current .page-url')
+    return pick && !pick.disabled && url?.value.includes('/login?token=')
+  })
+  await page.keyboard.press('f')
+  await waitHints(viewerGuest, true)
+  await page.keyboard.press('b')
+  await page.locator('#inline-note').waitFor()
+  const sensitive = (await stateNow()).findings.at(-1)!
+  assert(sensitive.kind === 'element' && sensitive.selector === '#login-title')
+  assert.equal(sensitive.screenshot, 'skipped: sensitive path')
+  assert.equal(sensitive.url, `${base}/login`)
+  assert(!Object.hasOwn(sensitive, 'text') && !Object.hasOwn(sensitive, 'attrs'))
+  assert(!(await readFile(join(userData, 'state.json'), 'utf8')).includes('SYNTHETIC-LETTER-TOKEN'))
+  await page.locator('#inline-note-keep').click()
+  const afterWorkspace = await stateNow()
+  await application!.close(); application = undefined
+  await launch()
+  assert.equal((await stateNow()).chrome.workspaceChord, 'Shift+L')
+  assert.equal((await stateNow()).chrome.workspaceShortcuts, true)
+  assert.equal((await stateNow()).chrome.pickByLetter, true)
+  assert.deepEqual((await stateNow()).tiling, afterWorkspace.tiling)
+  await workspaceVisible(false)
+  console.log('PASS opt-in letter picking shares capture and note behavior, redacts sensitive pages, and persists settings')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]

@@ -61,6 +61,7 @@ export interface ChromeState {
   keyboardShortcuts: boolean
   workspaceShortcuts: boolean
   workspaceChord: string
+  pickByLetter: boolean
 }
 export const chromeShortcuts: Readonly<Partial<Record<string, 'sidebarHidden' | 'topBarHidden' | 'toolbarsHidden' | 'zen'>>> = {
   f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen'

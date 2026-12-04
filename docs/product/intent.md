@@ -131,7 +131,7 @@ Build and review in order:
 3. Go to any pane by letter, including parked panes.
 4. Pick an element by letter, behind its own setting, off by default.
 
-Review part 1 before building part 2. The [tiling design](../design/tiling/) is the visual reference. Workspaces and their switcher, import/export, agent access and the icon are not in this slice.
+Part 1 was reviewed before parts 2–4 began. Chord recording offers the default and two alternatives (Cmd/Ctrl+Shift+L or Shift+Y) without taking the existing chrome shortcuts. Pick by letter labels common visible elements in the current page, then uses the same capture and sensitive-path rules as mouse Pick. The [tiling design](../design/tiling/) is the visual reference. Workspaces and their switcher, import/export, agent access and the icon are not in this slice.
 
 ## Backlog (not scheduled)
 

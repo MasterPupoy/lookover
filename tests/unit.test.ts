@@ -111,7 +111,7 @@ describe('role colours', () => {
 
 describe('zen chrome state', () => {
   test('starts outside zen and migrates state without chrome', () => {
-    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false, workspaceShortcuts: false, workspaceChord: 'J' }
+    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false, workspaceShortcuts: false, workspaceChord: 'J', pickByLetter: false }
     expect(initialState().chrome).toEqual(expected)
     const { chrome: _chrome, ...legacy } = initialState()
     expect(stateSchema.parse(legacy).chrome).toEqual(expected)
@@ -158,6 +158,8 @@ test('workspace mode is a separate opt-in and preserves a supported chord', () =
   const enabled = { ...initialState(), chrome: { ...legacy, workspaceShortcuts: true, workspaceChord: 'Shift+L' } }
   expect(stateSchema.parse(JSON.parse(JSON.stringify(enabled)))).toEqual(enabled)
   expect(() => chromeSchema.parse({ workspaceChord: 'Shift+F' })).toThrow()
+  expect(chromeSchema.parse(legacy).pickByLetter).toBe(false)
+  expect(chromeSchema.parse({ ...enabled.chrome, pickByLetter: true }).pickByLetter).toBe(true)
 })
 
 test('defaults legacy profiles without panes to an empty split tree and rejects corrupt layout fields', () => {

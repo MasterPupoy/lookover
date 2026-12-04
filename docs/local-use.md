@@ -36,6 +36,8 @@ Choose **More app options → Enter zen** to hide the bars and rail. The floatin
 
 In Workspace mode, `1`–`9` follows chip order and the backtick returns to the previous pane. `g` opens a letter sheet for all panes, including parked panes. Choosing a parked pane takes the current tile without reloading either page. `x` opens the same sheet to swap panes. You can click the choices or open them from Layout.
 
+**More app options → Pick by letter** is off by default. With both opt-ins enabled, press `f` in Workspace mode or choose **Pick by letter** from a pane menu. Press the letter on a highlighted element to capture it and open the usual inline note. `Esc` clears the hints without leaving Workspace mode; `p` switches to mouse Pick. Hints label up to 25 visible elements and follow them as the page moves. To label a new set after scrolling, press `Esc` then `f`. Sensitive paths skip the same fields and screenshot as mouse Pick.
+
 ## Opening links
 
 Right-click a link for **Open in new pane**, **Open here**, or **Open in system browser**. HTTP(S) links using `target=_blank` or `window.open` open another pane instead of a native popup. The new pane's chip is inserted after its source; the pane tiles beside the source if it can, elsewhere if there is room, or starts parked. It shares the source session, inherits the source context, colour, and viewport width, and gets the next available numbered label. The app refuses additional panes at the 16-pane limit with a status message. Only HTTP(S) URLs may open in the system browser; browser permissions remain denied.

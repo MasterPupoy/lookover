@@ -62,6 +62,7 @@ export const chromeSchema = z.object({
   zen: z.boolean().default(false),
   keyboardShortcuts: z.boolean().default(false),
   workspaceShortcuts: z.boolean().default(false),
+  pickByLetter: z.boolean().default(false),
   workspaceChord: z.string().refine(validWorkspaceChord, 'This shortcut is reserved or unsupported.').default(defaultWorkspaceChord)
 })
 const tileLeaf = z.object({ paneId })

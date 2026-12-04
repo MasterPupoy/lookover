@@ -32,6 +32,7 @@ interface PaneView {
   back: HTMLButtonElement
   forward: HTMLButtonElement
   reload: HTMLButtonElement
+  letterPick: HTMLButtonElement
   lastBox: Box
 }
 const views = new Map<string, PaneView>()
@@ -40,6 +41,7 @@ let workspaceMode = false
 let modeOrigin: string | null = null
 let previousPane: string | null = null
 const paneLetters = 'asdfghjklqwertui'
+let letterPickPane: string | null = null
 let urlPane: string | null = null
 type ChoiceOption = [label: string, action: () => void, key?: string]
 let splitErrorTimer: ReturnType<typeof setTimeout>
@@ -90,6 +92,7 @@ function applyState(next: AppState): void {
   if (state && next.revision < state.revision) return
   if (state && state.tiling.current !== next.tiling.current && state.tiling.current) previousPane = state.tiling.current
   state = next
+  if (letterPickPane && (!state.chrome.pickByLetter || letterPickPane !== state.tiling.current)) endLetterPick()
   for (const id of selected) if (!state.findings.some(finding => finding.id === id)) selected.delete(id)
   if (inlineNote && !state.findings.some(finding => finding.id === inlineNote?.id)) closeInlineNote()
   renderChrome()
@@ -203,6 +206,8 @@ function renderChrome(): void {
   $('toggle-workspace-shortcuts').setAttribute('aria-pressed', String(state.chrome.workspaceShortcuts))
   $('workspace-shortcut-state').textContent = state.chrome.workspaceShortcuts ? 'On' : 'Off'
   $('change-workspace-chord').querySelector('kbd')!.textContent = formatChord(state.chrome.workspaceChord)
+  $('toggle-letter-picker').setAttribute('aria-pressed', String(state.chrome.pickByLetter))
+  $('letter-picker-state').textContent = state.chrome.pickByLetter ? 'On' : 'Off'
   renderWorkspaceMode()
   for (const [id, chord] of [
     ['toggle-toolbars', 'B'], ['toggle-findings', 'F'], ['toggle-topbar', 'T'],
@@ -266,6 +271,7 @@ function createPane(pane: Pane): PaneView {
     pick.setAttribute('aria-label', 'Pick element')
   }
   const pick = button('Pick', () => void run(async () => {
+    if (letterPickPane) endLetterPick()
     if (inlineNote) { $<HTMLTextAreaElement>('inline-note-text').focus(); status('Save or dismiss the current note before picking again.'); return }
     const active = pick.getAttribute('aria-pressed') !== 'true'
     webview.send('picker:set', active, state.sensitivePaths)
@@ -322,6 +328,14 @@ function createPane(pane: Pane): PaneView {
   menuToggle.setAttribute('aria-expanded', 'false')
   menu.addEventListener('toggle', () => menuToggle.setAttribute('aria-expanded', String(menu.matches(':popover-open'))))
   const command = (name: string, action: () => void): HTMLButtonElement => button(name, () => { menu.hidePopover(); action() })
+  const letterPick = command('Pick by letter', () => {
+    changeTiles(tiling => goToPane(tiling, pane.id), () => {
+      void run(async () => {
+        if (!workspaceMode) await api.setWorkspaceMode(true)
+        startLetterPick()
+      })
+    })
+  })
   menu.append(menuContext, menuBack, menuForward, menuReload,
     command('Split right', () => openSplit(pane.id, 'right')),
     command('Split below', () => openSplit(pane.id, 'below')),
@@ -332,6 +346,7 @@ function createPane(pane: Pane): PaneView {
     command('Open URL…', () => openUrl(pane.id)),
     command('Next viewport width', () => cycleWidth(pane.id)),
     command('Note on this pane', () => openGeneralNote(pane.id)),
+    letterPick,
     command('Edit', () => openPane(state.panes.find(item => item.id === pane.id))),
     command('Remove', () => removePane(pane.id)))
   toolbar.append(dot, label, context, back, forward, reload, url, width, pick, menuToggle)
@@ -358,6 +373,7 @@ function createPane(pane: Pane): PaneView {
   webview.addEventListener('did-start-navigation', event => {
     if (event.isMainFrame) {
       pageGeneration++
+      if (letterPickPane === pane.id) endLetterPick()
       if (inlineNote?.paneId === pane.id) closeInlineNote()
     }
     if (event.isMainFrame && !event.isInPlace) { ready = false; pick.disabled = true; resetPicker() }
@@ -377,8 +393,18 @@ function createPane(pane: Pane): PaneView {
     if (event.errorCode !== -3 && event.isMainFrame) status(`Could not load ${label.textContent}: ${event.errorDescription}`, true)
   })
   webview.addEventListener('ipc-message', event => {
+    if (event.channel === 'picker:hints-ended' && letterPickPane === pane.id) {
+      endLetterPick(false)
+      status('No element hints available. Press f to try again, or p to pick with the mouse.')
+      return
+    }
     if (event.channel === 'picker:cancel') { resetPicker(); status('Pick mode cancelled.'); return }
-    if (event.channel === 'picker:error') { resetPicker(); status('Could not capture this element.', true); return }
+    if (event.channel === 'picker:error') {
+      if (letterPickPane === pane.id) endLetterPick(false)
+      resetPicker()
+      status('Could not capture this element.', true)
+      return
+    }
     if (event.channel === 'picker:anchor') {
       const [id, x, y, width, height] = event.args
       if (!inlineNote || inlineNote.paneId !== pane.id || inlineNote.id !== id ||
@@ -388,6 +414,7 @@ function createPane(pane: Pane): PaneView {
       return
     }
     if (event.channel !== 'picker:selection') return
+    if (letterPickPane === pane.id) endLetterPick(false)
     pick.disabled = true
     const capturedPage = pageGeneration
     act(async () => {
@@ -416,7 +443,7 @@ function createPane(pane: Pane): PaneView {
   page.append(webview)
   element.append(toolbar, menu, page)
   const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick, back, forward, reload,
-    lastBox: { x: 0, y: 0, width: 390, height: 500 } }
+    letterPick, lastBox: { x: 0, y: 0, width: 390, height: 500 } }
   views.set(pane.id, view)
   // The article and its live guest stay attached at this DOM position for their lifetime.
   workspace.append(element)
@@ -637,6 +664,7 @@ function openSplit(id: string, direction: Direction): void {
 
 function paintTiles(tiles: ReadonlyMap<string, Box>): void {
   for (const [id, view] of views) {
+    if (letterPickPane === id && !tiles.has(id)) endLetterPick()
     const tile = tiles.get(id)
     if (tile) view.lastBox = tile
     placeBox(view.element, view.lastBox)
@@ -676,6 +704,7 @@ function renderPanes(): void {
     view.label.textContent = pane.label
     view.label.title = pane.label
     view.element.style.setProperty('--role-colour', pane.colour)
+    view.letterPick.hidden = !state.chrome.workspaceShortcuts || !state.chrome.pickByLetter
     view.element.style.setProperty('--viewport-width', pane.width === 'fill' ? '100%' : `${pane.width}px`)
     view.menuToggle.setAttribute('aria-label', `Pane menu for ${pane.label}`)
     view.menuContext.textContent = pane.context || 'No pane context.'
@@ -1071,7 +1100,8 @@ $('collapse-findings').addEventListener('click', () => {
 })
 for (const id of ['toggle-zen', 'exit-zen']) $(id).addEventListener('click', () => { closeMenus(); toggleChrome('zen') })
 $('toggle-keyboard-shortcuts').addEventListener('click', () => toggleChrome('keyboardShortcuts'))
-$('toggle-workspace-shortcuts').addEventListener('click', () => toggleChrome('workspaceShortcuts'))
+$('toggle-workspace-shortcuts').addEventListener('click', () => { closeMenus(); toggleChrome('workspaceShortcuts') })
+$('toggle-letter-picker').addEventListener('click', () => { closeMenus(); toggleChrome('pickByLetter') })
 for (const id of ['workspace-badge', 'floating-badge']) {
   $(id).addEventListener('click', () => {
     if (workspaceMode) leaveWorkspace(state.tiling.current)
@@ -1081,6 +1111,9 @@ for (const id of ['workspace-badge', 'floating-badge']) {
 $('workspace-go').addEventListener('click', () => openPaneJump('go'))
 $('workspace-help').addEventListener('click', openWorkspaceGuide)
 $('workspace-type').addEventListener('click', () => leaveWorkspace(state.tiling.current))
+$('workspace-letter-pick').addEventListener('click', startLetterPick)
+$('letter-picker-mouse').addEventListener('click', switchToMousePicker)
+$('letter-picker-cancel').addEventListener('click', () => endLetterPick())
 
 const chordDialog = $<HTMLDialogElement>('workspace-chord-dialog')
 const chordInput = $<HTMLInputElement>('workspace-chord-input')
@@ -1147,7 +1180,9 @@ $('inline-note').addEventListener('keydown', event => {
 })
 function renderWorkspaceMode(): void {
   document.body.classList.toggle('workspace-mode', workspaceMode)
-  $('workspace-hints').hidden = !workspaceMode
+  $('workspace-hints').hidden = !workspaceMode || !!letterPickPane
+  $('workspace-letter-pick').hidden = !state.chrome.pickByLetter
+  $('letter-picker-hints').hidden = !workspaceMode || !letterPickPane
   const headerHidden = $('app-header').hidden
   for (const [id, hidden] of [['workspace-badge', headerHidden], ['floating-badge', !headerHidden]] as const) {
     const badge = $(id)
@@ -1162,6 +1197,7 @@ function renderWorkspaceMode(): void {
 function receiveWorkspaceMode(active: boolean, paneId?: string): void {
   if (active && !workspaceMode) modeOrigin = paneId ?? state.tiling.current
   if (!active && workspaceMode) {
+    endLetterPick()
     for (const id of ['workspace-guide', 'pane-jump', 'tile-choice', 'workspace-url']) $<HTMLDialogElement>(id).close()
   }
   workspaceMode = active
@@ -1189,7 +1225,10 @@ function openWorkspaceGuide(): void {
     [[chord, 'F6'], 'Enter workspace mode'], [[chord], 'Leave and send the chord to the page'],
     [['Enter', 'i'], 'Type in the current pane'], [['Esc'], 'Return to the page you left']
   ]]
-  $('workspace-guide-sections').replaceChildren(...[...workspaceKeyGroups, modes].map(([heading, rows]) => {
+  $('workspace-guide-sections').replaceChildren(...[...workspaceKeyGroups, modes].map(([heading, groupRows]) => {
+    const rows: GuideGroup[1] = heading === 'Review' && state.chrome.pickByLetter
+      ? [...groupRows, [['f', 'letter'], 'Pick an element by letter']]
+      : groupRows
     const group = document.createElement('section')
     const title = document.createElement('h3')
     title.textContent = heading
@@ -1258,7 +1297,45 @@ function resizeCurrent(id: string, key: string): void {
   })
 }
 
+function startLetterPick(): void {
+  if (!workspaceMode || !state.chrome.pickByLetter) return
+  if (inlineNote) { status('Save or dismiss the current note before picking again.'); return }
+  const id = state.tiling.current
+  const view = id ? views.get(id) : undefined
+  if (!id || !view || view.pick.disabled || view.element.inert) { status('Focus a loaded pane first.'); return }
+  if (letterPickPane) endLetterPick()
+  if (view.pick.getAttribute('aria-pressed') === 'true') view.pick.click()
+  letterPickPane = id
+  workspace.focus({ preventScroll: true })
+  renderWorkspaceMode()
+  void run(() => view.webview.send('picker:hints', true, state.sensitivePaths))
+}
+
+function endLetterPick(notifyGuest = true): void {
+  if (!letterPickPane) return
+  const view = views.get(letterPickPane)
+  letterPickPane = null
+  if (notifyGuest && view) void run(() => view.webview.send('picker:hints', false))
+  renderWorkspaceMode()
+}
+
+function switchToMousePicker(): void {
+  const view = letterPickPane ? views.get(letterPickPane) : undefined
+  endLetterPick()
+  view?.pick.click()
+}
+
 function workspaceCommand(key: string): boolean {
+  if (letterPickPane) {
+    if (key === 'Escape') { endLetterPick(); return true }
+    if (key === 'p') { switchToMousePicker(); return true }
+    if (/^[a-z]$/.test(key)) {
+      const view = views.get(letterPickPane)
+      if (view) void run(() => view.webview.send('picker:hint-letter', key))
+      return true
+    }
+    return false
+  }
   const choice = paneJump.open ? paneJump : $<HTMLDialogElement>('tile-choice')
   if (choice.open) {
     const match = [...choice.querySelectorAll<HTMLButtonElement>('[data-choice-key]')].find(item => item.dataset.choiceKey === key)
@@ -1302,6 +1379,7 @@ function workspaceCommand(key: string): boolean {
     case ']': view?.forward.click(); break
     case 'w': if (id) cycleWidth(id); break
     case 'p': view?.pick.click(); break
+    case 'f': startLetterPick(); break
     case 'n': openGeneralNote(id ?? undefined); break
     case 'e': if (state.chrome.zen) showZenFindings(!zenFindingsOpen); else toggleChrome('sidebarHidden'); break
     case 't': toggleChrome('toolbarsHidden'); break

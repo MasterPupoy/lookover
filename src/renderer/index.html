@@ -26,6 +26,7 @@
       <button id="toggle-keyboard-shortcuts" aria-pressed="false">Keyboard shortcuts <span id="keyboard-shortcut-state" aria-hidden="true">Off</span></button>
       <button id="toggle-workspace-shortcuts" aria-pressed="false">Workspace mode (vim-style keys) <span id="workspace-shortcut-state" aria-hidden="true">Off</span></button>
       <button id="change-workspace-chord">Change workspace chord… <kbd></kbd></button>
+      <button id="toggle-letter-picker" aria-pressed="false">Pick by letter <span id="letter-picker-state" aria-hidden="true">Off</span></button>
     </div>
   </header>
   <div id="layout-menu" class="popup-menu" popover></div>
@@ -73,6 +74,12 @@
     <span><kbd>p</kbd> pick</span>
     <button id="workspace-help"><kbd>?</kbd> all keys</button>
     <button id="workspace-type"><kbd>Enter</kbd> type in page</button>
+    <button id="workspace-letter-pick" hidden><kbd>f</kbd> pick by letter</button>
+  </div>
+  <div id="letter-picker-hints" aria-label="Pick by letter shortcuts" hidden>
+    <span><kbd>a</kbd>…<kbd>z</kbd> Capture an element and open its note</span>
+    <button id="letter-picker-mouse"><kbd>p</kbd> use the mouse instead</button>
+    <button id="letter-picker-cancel"><kbd>Esc</kbd> cancel</button>
   </div>
   <aside id="zen-findings" aria-label="Zen findings and view controls" hidden>
     <span id="zen-status" role="status" class="hint" hidden></span>
