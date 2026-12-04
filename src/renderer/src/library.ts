@@ -1,3 +1,4 @@
+import { findingStage } from '../../shared/agent-findings'
 import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope } from '../../shared/library'
 import { safeResumeUrl } from '../../shared/logic'
 import type { AppState, Finding, FindingScope, SavedLink, Workspace, WorkspaceCommand, WorkspaceFolder } from '../../shared/model'
@@ -77,7 +78,7 @@ function counts(findings: readonly Finding[]): Counts {
   for (const finding of findings) {
     if (finding.archivedAt) continue
     active++
-    if (!finding.exportedAt) unsent++
+    if (findingStage(finding) === 'unsent') unsent++
   }
   return { active, unsent }
 }

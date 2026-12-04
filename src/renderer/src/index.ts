@@ -5,6 +5,9 @@ import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, pro
 import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
 import { placeInlineNote } from './inline-note'
 import { findingScopeLabel, folderPath, inScope, LIVE_PANE_LIMIT, livePaneCount } from '../../shared/library'
+import { findingStage, recentResolution } from '../../shared/agent-findings'
+import type { NoteConflictChoice } from '../../shared/agent-types'
+import { createAgentUI } from './agents'
 import { createLibrary } from './library'
 
 declare global { interface Window { review: ReviewAPI } }
@@ -13,9 +16,9 @@ const api = window.review
 let state: AppState
 let guestPreload: string
 let editingPane: string | null = null
-let editingFinding: string | null = null
-let editingFindingScope: FindingScope
-let inlineNote: { id: string; paneId: string; bbox: Box } | null = null
+interface NoteEditor { id: string; afterSequence: number; shownResolution?: number; saving?: boolean }
+let editingNote: (NoteEditor & { scope: FindingScope }) | null = null
+let inlineNote: (NoteEditor & { paneId: string; bbox: Box }) | null = null
 let zenFindingsOpen = false
 let actions = Promise.resolve()
 let sending = false
@@ -94,6 +97,14 @@ function button(label: string, action: () => void, title?: string): HTMLButtonEl
   element.addEventListener('click', action)
   return element
 }
+const agents = createAgentUI({
+  api, act, status, button, closeMenus, scopeLabel, openFinding: openActivityFinding,
+  applyReviewState(next, action) {
+    if (action === 'restore') selected.clear()
+    applyState(next)
+  },
+  state: () => state, scope: () => scope, scopes: scopeOptions
+})
 const livePanes = (): number => livePaneCount(state.workspaces, state.liveWorkspaceIds)
 function openSwitcher(): void {
   if (!state) return
@@ -174,6 +185,9 @@ function applyState(next: AppState): void {
   renderPanes()
   renderPaneFilter()
   renderQueue()
+  if (inlineNote) refreshNote('inline-note', inlineNote)
+  if (editingNote) refreshNote('note', editingNote)
+  agents.refresh()
   positionInlineNote()
   library.refresh()
 }
@@ -199,7 +213,7 @@ function findingLabel(finding: Finding): string {
   return (finding.paneId ? knownPanes.get(finding.paneId)?.label : undefined) ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
 }
 function openNote(finding: Finding): void {
-  editingFinding = finding.id
+  editingNote = { id: finding.id, scope, afterSequence: state.activityCursor ?? 0 }
   $('note-context').textContent = finding.kind === 'general'
     ? `${findingLabel(finding)} · General note`
     : `${findingLabel(finding)} · ${finding.tag} · ${finding.screenshot.startsWith('skipped:') ? finding.screenshot : 'Screenshot captured'}`
@@ -207,9 +221,75 @@ function openNote(finding: Finding): void {
     ? 'No URL, selector or screenshot. Closing keeps the finding in the queue.'
     : 'Element context and screenshot are already saved. Closing keeps the finding in the queue.'
   $<HTMLTextAreaElement>('note-text').value = finding.note
-  editingFindingScope = scope
+  $('note-error').textContent = ''
+  refreshNote('note', editingNote)
   $<HTMLDialogElement>('note-dialog').showModal()
   $<HTMLTextAreaElement>('note-text').focus()
+}
+function refreshNote(prefix: 'note' | 'inline-note', editor: NoteEditor): void {
+  const finding = state.findings.find(item => item.id === editor.id)
+  const event = finding && recentResolution(finding, editor.afterSequence)
+  const notice = $(`${prefix}-conflict`)
+  if (editor.shownResolution !== event?.sequence || notice.hidden === !!event) {
+    editor.shownResolution = event?.sequence
+    notice.hidden = !event
+    notice.replaceChildren()
+    if (event && event.actor.kind === 'agent') {
+      const who = document.createElement('strong')
+      who.className = 'agent-tag'
+      who.textContent = `◆ ${event.actor.agent.name}`
+      const when = document.createElement('time')
+      when.dateTime = event.at
+      when.textContent = new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      notice.append(who, ' marked this Resolved at ', when, ' while you were editing. Agents cannot change your note.')
+      if (event.reply || event.link) {
+        const reply = document.createElement('div')
+        reply.className = 'agent-conflict-reply'
+        reply.append('Agent reply: ')
+        agents.replyContent(reply, event.reply, event.link)
+        notice.append(reply)
+      }
+    }
+  }
+  for (const control of $(`${prefix}-form`).querySelectorAll<HTMLButtonElement>('button[type=submit]')) {
+    control.hidden = control.value === 'save' ? !!event : !event
+    control.disabled = !!editor.saving
+  }
+}
+function saveNote(event: SubmitEvent, prefix: 'note' | 'inline-note'): void {
+  event.preventDefault()
+  const editor = prefix === 'note' ? editingNote : inlineNote
+  if (!editor || editor.saving) return
+  const resolution = editor.shownResolution
+  const action = (event.submitter as HTMLButtonElement | null)?.value
+  if (resolution !== undefined && action !== 'keep' && action !== 'reopen') return
+  const choice: NoteConflictChoice = { sequence: resolution ?? editor.afterSequence, action: action === 'reopen' ? 'reopen' : 'keep' }
+  const field = $<HTMLTextAreaElement>(`${prefix}-text`)
+  const note = field.value
+  const isCurrent = () => editor === (prefix === 'note' ? editingNote : inlineNote)
+  editor.saving = true
+  $(`${prefix}-error`).textContent = ''
+  refreshNote(prefix, editor)
+  act(async () => {
+    try {
+      applyState(await api.editFinding(editor.id, note, 'scope' in editor ? editor.scope : undefined, choice))
+      if (isCurrent() && field.value === note) {
+        if (prefix === 'note') {
+          $<HTMLDialogElement>('note-dialog').close()
+        } else closeInlineNote()
+      }
+      status(choice.action === 'reopen' ? 'Note saved and finding reopened.' : 'Note saved.')
+    } catch (error) {
+      if (isCurrent()) {
+        $(`${prefix}-error`).textContent = error instanceof Error ? error.message : 'Could not save the note.'
+        refreshNote(prefix, editor)
+      }
+      throw error
+    } finally {
+      editor.saving = false
+      if (isCurrent()) refreshNote(prefix, editor)
+    }
+  })
 }
 function closeInlineNote(): void {
   const view = inlineNote ? views.get(inlineNote.paneId) : undefined
@@ -252,13 +332,14 @@ function openInlineNote(finding: Finding): void {
     $<HTMLTextAreaElement>('inline-note-text').focus()
     return
   }
-  inlineNote = { id: finding.id, paneId: finding.paneId, bbox: finding.bbox }
+  inlineNote = { id: finding.id, paneId: finding.paneId, bbox: finding.bbox, afterSequence: state.activityCursor ?? 0 }
   const overlay = $('inline-note')
   overlay.dataset.findingId = finding.id
   overlay.dataset.paneId = finding.paneId
   $('inline-note-heading').textContent = `${findingLabel(finding)} · ${finding.tag}`
   $('inline-note-error').textContent = ''
   $<HTMLTextAreaElement>('inline-note-text').value = finding.note
+  refreshNote('inline-note', inlineNote)
   if (!overlay.matches(':popover-open')) overlay.showPopover()
   positionInlineNote()
   $<HTMLTextAreaElement>('inline-note-text').focus({ preventScroll: true })
@@ -969,7 +1050,7 @@ function filter(): FindingFilter {
   return {
     paneId: $<HTMLSelectElement>('filter-pane').value || undefined,
     archive: $<HTMLSelectElement>('filter-archive').value as FindingFilter['archive'],
-    status: $<HTMLSelectElement>('filter-status').value as FindingFilter['status'],
+    status: 'all',
     kind: $<HTMLSelectElement>('filter-kind').value as FindingFilter['kind'],
     query: $<HTMLInputElement>('filter-search').value
   }
@@ -1020,13 +1101,29 @@ function setFindingScope(next: FindingScope, open = false): void {
     })
   } else $('filter-scope').focus()
 }
+function openActivityFinding(finding: Finding): void {
+  $<HTMLInputElement>('filter-search').value = ''
+  $<HTMLSelectElement>('filter-status').value = 'all'
+  $<HTMLSelectElement>('filter-kind').value = 'all'
+  $<HTMLSelectElement>('filter-pane').value = ''
+  $<HTMLSelectElement>('filter-archive').value = finding.archivedAt ? 'archived' : 'active'
+  setFindingScope(finding.workspaceId ? { kind: 'workspace', id: finding.workspaceId } : { kind: 'unfiled' }, true)
+  void actions.then(() => {
+    const card = $('queue').querySelector<HTMLElement>(`article[data-finding-id="${CSS.escape(finding.id)}"]`)
+    if (card) {
+      card.tabIndex = -1
+      card.focus()
+    }
+  })
+}
 $('filter-scope').addEventListener('change', () => {
   const next = scopeOptions().find(option => scopeValue(option) === $<HTMLSelectElement>('filter-scope').value)
   if (next) setFindingScope(next)
 })
 function shownFindings(): Finding[] {
   const current = filter()
-  return scopedFindings.filter(finding => matchesFinding(finding, current))
+  const status = $<HTMLSelectElement>('filter-status').value
+  return scopedFindings.filter(finding => (status === 'all' || findingStage(finding) === status) && matchesFinding(finding, current))
 }
 function renderPaneFilter(): void {
   const select = $<HTMLSelectElement>('filter-pane')
@@ -1065,11 +1162,22 @@ function renderBulk(): void {
   $<HTMLButtonElement>('archive-selection').disabled = archivable === 0
   $('archive-selection').textContent = 'Archive'
   $('archive-selection').title = `Archive selected active findings (${archivable})`
-  $<HTMLButtonElement>('archive-all-sent').disabled = !scopedFindings.some(finding => finding.exportedAt && !finding.archivedAt)
+  $<HTMLButtonElement>('archive-all-sent').disabled = !scopedFindings.some(finding => findingStage(finding) !== 'unsent' && !finding.archivedAt)
 }
 function renderQueue(): void {
+  const statusFilter = $<HTMLSelectElement>('filter-status')
+  const hasAgentStages = scopedFindings.some(finding => finding.takenBy || finding.resolution)
+  for (const option of statusFilter.options) {
+    if (option.value === 'taken' || option.value === 'resolved') option.hidden = !hasAgentStages && option.value !== statusFilter.value
+  }
   renderBulk()
-  $('queue').replaceChildren()
+  const queue = $('queue')
+  const focused = document.activeElement?.closest<HTMLElement>('article[data-finding-id]')
+  const focusedId = focused && queue.contains(focused) ? focused.dataset.findingId : undefined
+  const focusedControl = focusedId ? document.activeElement?.textContent : undefined
+  agents.rememberHistory(queue)
+  queue.replaceChildren()
+  agents.renderRail(scopedFindings, $<HTMLSelectElement>('filter-archive').value === 'active')
   const cardScope = scope
   const groups = new Map<string | null, { host: HTMLElement; count: HTMLElement; total: number }>()
   const shown = shownFindings()
@@ -1108,12 +1216,7 @@ function renderQueue(): void {
     tag.textContent = finding.kind === 'general' ? 'note' : finding.tag
     const meta = document.createElement('span')
     meta.className = 'finding-status'
-    meta.textContent = finding.exportedAt ? `Sent ${new Date(finding.exportedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Not sent yet'
-    meta.title = finding.exportedAt ? `Sent ${new Date(finding.exportedAt).toLocaleString()}` : 'Not sent yet'
-    if (finding.archivedAt) {
-      meta.append(document.createElement('br'), `Archived ${new Date(finding.archivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)
-      meta.title += ` · Archived ${new Date(finding.archivedAt).toLocaleString()}`
-    }
+    agents.decorateStatus(meta, finding)
     heading.append(checkbox, dot, title, tag, meta)
     const note = document.createElement('p')
     note.textContent = finding.note || 'No note yet'
@@ -1159,12 +1262,6 @@ function renderQueue(): void {
     controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, cardScope); status('Finding copied. Its sent status is unchanged.') })))
     if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
     if (finding.archivedAt) controls.append(
-      button('Restore', () => act(async () => {
-        const next = await api.restoreFindings([finding.id], cardScope)
-        selected.clear()
-        applyState(next)
-        status('Finding restored to the active list.')
-      })),
       button('Delete permanently', () => act(async () => {
         if (!confirm('Permanently delete this finding and its capture PNG, if any? Existing export folders will be kept.')) return
         try {
@@ -1175,9 +1272,14 @@ function renderQueue(): void {
           throw error
         }
       })))
-    if (!finding.exportedAt && !finding.archivedAt) controls.append(
-      button('Edit note', () => openNote(finding)),
+    if (!finding.archivedAt) {
+      const edit = button('Edit note', () => openNote(finding))
+      edit.dataset.editNote = ''
+      controls.append(edit)
+    }
+    if (findingStage(finding) === 'unsent' && !finding.archivedAt) controls.append(
       button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id, cardScope)); status('Finding deleted.') })))
+    agents.decorateCard(card, finding, controls)
     card.append(controls)
     if (scope.kind === 'folder' || scope.kind === 'all') {
       let group = groups.get(finding.workspaceId)
@@ -1198,6 +1300,10 @@ function renderQueue(): void {
       group.count.textContent = String(++group.total)
       group.host.append(card)
     } else $('queue').append(card)
+    if (finding.id === focusedId && focusedControl !== undefined) {
+      const target = Array.from(card.querySelectorAll<HTMLElement>('button, summary, input')).find(item => item.textContent === focusedControl)
+      target?.focus({ preventScroll: true })
+    }
   }
   $('export-result').hidden = !state.lastExport
   $('export-path').textContent = state.lastExport
@@ -1322,28 +1428,13 @@ $('app-menu').addEventListener('beforetoggle', event => {
 $('app-menu').addEventListener('toggle', () => $('app-more').setAttribute('aria-expanded', String($('app-menu').matches(':popover-open'))))
 window.addEventListener('resize', closeMenus)
 $('inline-note-keep').addEventListener('click', closeInlineNote)
-$('inline-note-form').addEventListener('submit', event => {
-  event.preventDefault()
-  const id = inlineNote?.id
-  if (!id) return
-  const note = $<HTMLTextAreaElement>('inline-note-text').value
-  act(async () => {
-    try {
-      applyState(await api.editFinding(id, note))
-      if (inlineNote?.id === id) closeInlineNote()
-      status('Note saved.')
-    } catch (error) {
-      if (inlineNote?.id === id) $('inline-note-error').textContent = error instanceof Error ? error.message : 'Could not save the note.'
-      throw error
-    }
-  })
-})
+$<HTMLFormElement>('inline-note-form').addEventListener('submit', event => saveNote(event, 'inline-note'))
 $('inline-note').addEventListener('keydown', event => {
   if (event.isComposing) return
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeInlineNote() }
   else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
     event.preventDefault()
-    $<HTMLFormElement>('inline-note-form').requestSubmit()
+    if (inlineNote?.shownResolution === undefined) $<HTMLFormElement>('inline-note-form').requestSubmit()
   }
 })
 function renderWorkspaceMode(): void {
@@ -1608,16 +1699,15 @@ $('pane-form').addEventListener('submit', event => {
     status('Pane saved. Links opened from this pane share its session; independently added panes stay isolated.')
   })
 })
-$('note-form').addEventListener('submit', event => {
-  event.preventDefault()
-  const id = editingFinding!
-  const actionScope = editingFindingScope
-  const note = $<HTMLTextAreaElement>('note-text').value
-  act(async () => {
-    applyState(await api.editFinding(id, note, actionScope))
-    $<HTMLDialogElement>('note-dialog').close()
-    status('Note saved.')
-  })
+$<HTMLFormElement>('note-form').addEventListener('submit', event => saveNote(event, 'note'))
+$<HTMLDialogElement>('note-dialog').addEventListener('close', event => {
+  if ((event.currentTarget as HTMLDialogElement).open) return
+  const id = editingNote?.id
+  editingNote = null
+  if (id && document.activeElement === document.body) {
+    const card = $('queue').querySelector<HTMLElement>(`article[data-finding-id="${CSS.escape(id)}"]`)
+    card?.querySelector<HTMLElement>('[data-edit-note]')?.focus({ preventScroll: true })
+  }
 })
 function openGeneralNote(id?: string): void {
   const pane = $<HTMLSelectElement>('general-pane')
@@ -1672,11 +1762,13 @@ void run(async () => {
   const loaded = await api.load()
   guestPreload = loaded.guestPreload
   applyState(loaded.state)
+  let receivedAgentStatus = false
   const unsubscribe = api.onEvent(event => {
     if (event.kind === 'state') applyState(event.state)
     else if (event.kind === 'notice') status(event.message, true)
     else if (event.kind === 'toggleChrome') toggleChrome(event.key)
     else if (event.kind === 'workspaceMode') receiveWorkspaceMode(event.active, event.paneId)
+    else if (event.kind === 'agents') { receivedAgentStatus = true; agents.receive(event.status) }
     else if (workspaceMode) workspaceCommand(event.key)
   })
   const { width, height } = workspaceBounds()
@@ -1684,4 +1776,8 @@ void run(async () => {
   window.addEventListener('beforeunload', unsubscribe, { once: true })
   status('Ready. Sign in directly inside each pane. No credentials are collected by the review shell.')
   document.body.setAttribute('aria-busy', 'false')
+  void run(async () => {
+    const agentStatus = await api.agentStatus()
+    if (!receivedAgentStatus) agents.receive(agentStatus)
+  })
 })

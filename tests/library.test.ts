@@ -140,7 +140,7 @@ test('create from current copies setup and can move unsent findings without reus
   const a = workspace('a', 1)
   a.panes[0].wakeUrl = 'https://example.test/old-wake'
   const attached = { paneId: 'a-0', paneSnapshot: { id: 'a-0', label: 'Role 1', context: 'Original' } }
-  const workspaceNotes = [note(1, 'a', attached), note(2, 'a', { archivedAt: now }), note(3, 'a', { ...attached, exportedAt: now })]
+  const workspaceNotes = [note(1, 'a', attached), note(2, 'a', { archivedAt: now }), note(3, 'a', { ...attached, sentAt: now })]
   const original = appWith([a], ['a'], workspaceNotes)
   const fx = effects({ 'a-0': current })
   const command = { kind: 'create', name: 'New review', folderId: 'child', fromCurrent: true } as const

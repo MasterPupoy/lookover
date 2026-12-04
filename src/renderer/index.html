@@ -15,11 +15,13 @@
     <nav id="chrome-controls" aria-label="View controls">
       <button id="workspace-badge" class="mode-badge" hidden><span></span> <kbd></kbd></button>
       <button id="layout-menu-toggle" popovertarget="layout-menu" aria-expanded="false">Layout ▾</button>
+      <button id="agent-chip" popovertarget="agent-popover" aria-controls="agent-popover" aria-expanded="false" hidden></button>
       <button id="toggle-toolbars" aria-label="Hide pane toolbars">Toolbars</button>
       <button id="toggle-findings" aria-label="Hide findings">Findings <span id="findings-toggle-count" class="count">0</span></button>
       <button id="app-more" aria-label="More app options" aria-expanded="false" popovertarget="app-menu">⋯</button>
     </nav>
     <div id="app-menu" class="popup-menu" popover>
+      <button id="open-agent-settings" aria-haspopup="dialog">Agents</button>
       <button id="sensitive">Sensitive paths</button>
       <button id="toggle-topbar">Hide top bar</button>
       <button id="toggle-zen">Enter zen</button>
@@ -30,6 +32,15 @@
     </div>
   </header>
   <div id="layout-menu" class="popup-menu" popover></div>
+  <section id="agent-popover" class="popup-menu" popover aria-labelledby="agent-popover-title">
+    <div class="agent-row"><h2 id="agent-popover-title">Connected agents</h2><button type="button" id="agent-popover-settings" class="agent-link" aria-haspopup="dialog">Agent settings</button></div>
+    <div id="agent-connections"></div>
+    <footer class="agent-row">
+      <button type="button" id="agent-popover-activity" class="agent-link" aria-haspopup="dialog">See all agent activity</button>
+      <button type="button" id="agent-pause">Pause changes</button>
+      <button type="button" id="agent-disconnect-all" class="agent-danger">Disconnect all</button>
+    </footer>
+  </section>
   <button id="restore-topbar" aria-label="Show top bar" hidden>Show top bar</button>
   <button id="floating-badge" class="mode-badge" hidden><span></span> <kbd></kbd></button>
   <nav id="focus-strip" aria-label="Panes" hidden></nav>
@@ -50,13 +61,18 @@
         <input id="filter-search" type="search" aria-label="Search findings" placeholder="Search notes, URL, selector">
         <div class="filter-chips">
           <select id="filter-archive" aria-label="Archive"><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select>
-          <select id="filter-status" aria-label="Status"><option value="all">All statuses</option><option value="unsent">Unsent</option><option value="sent">Sent</option></select>
+          <select id="filter-status" aria-label="Status"><option value="all">All statuses</option><option value="unsent">Unsent</option><option value="sent">Sent</option><option value="taken" hidden>Taken</option><option value="resolved" hidden>Resolved</option></select>
           <select id="filter-pane" aria-label="Pane / role"><option value="">All panes</option></select>
           <select id="filter-kind" aria-label="Kind"><option value="all">All kinds</option><option value="element">Element</option><option value="general">General note</option></select>
         </div>
       </div>
       <div class="selection-actions"><span id="selection-count" class="hint"></span><button id="select-shown">Select shown</button><button id="clear-selection">Clear</button><button id="archive-selection" disabled>Archive</button><button id="archive-all-sent" disabled>Archive sent</button></div>
+      <div id="agent-activity-summary" class="agent-row" hidden>
+        <span id="agent-activity-count"></span>
+        <button id="agent-activity-review" class="agent-link" type="button" aria-haspopup="dialog" aria-label="Review agent activity">Review</button>
+      </div>
       <div id="queue"></div>
+      <div id="agent-recent-archive" class="agent-row" hidden></div>
       <section id="export-result" hidden><output id="export-path" aria-label="Last export"></output><button id="copy-path">Copy path</button></section>
     </aside>
     <aside id="findings-collapsed" aria-label="Findings, collapsed" hidden>
@@ -130,17 +146,20 @@
   <section id="inline-note" class="inline-note" popover="manual" role="dialog" aria-labelledby="inline-note-heading" aria-describedby="inline-note-hint">
     <form id="inline-note-form">
       <h2 id="inline-note-heading">Finding note</h2>
+      <div id="inline-note-conflict" class="agent-conflict" role="status" hidden></div>
       <label>What should change?<textarea id="inline-note-text" rows="4" maxlength="20000" placeholder="Describe the expected change."></textarea></label>
       <p id="inline-note-hint" class="hint">Capture saved. Cmd/Ctrl+Enter saves; Escape keeps it without a note.</p>
       <p id="inline-note-error" role="alert"></p>
-      <div class="actions"><button id="inline-note-keep" type="button">Keep without note</button><button type="submit" class="primary">Save note</button></div>
+      <div class="actions"><button id="inline-note-keep" type="button">Keep without note</button><button type="submit" class="primary" value="save">Save note</button><button type="submit" value="keep" hidden>Save and keep resolved</button><button type="submit" class="primary" value="reopen" hidden>Save and reopen</button></div>
     </form>
   </section>
   <dialog id="note-dialog" aria-labelledby="note-heading"><form id="note-form">
-    <h2 id="note-heading">Finding note</h2><p id="note-context" class="hint"></p>
+    <h2 id="note-heading">Edit note</h2><p id="note-context" class="hint"></p>
+    <div id="note-conflict" class="agent-conflict" role="status" hidden></div>
     <label>What should change?<textarea id="note-text" rows="6" maxlength="20000" placeholder="Describe the expected behavior and what you observed."></textarea></label>
     <p id="note-hint" class="hint">Closing keeps the finding in the queue.</p>
-    <div class="actions"><button type="button" data-close="note-dialog">Close</button><button type="submit" class="primary">Save note</button></div>
+    <p id="note-error" class="note-error" role="alert"></p>
+    <div class="actions"><button type="button" data-close="note-dialog">Close</button><button type="submit" class="primary" value="save">Save note</button><button type="submit" value="keep" hidden>Save and keep resolved</button><button type="submit" class="primary" value="reopen" hidden>Save and reopen</button></div>
   </form></dialog>
   <dialog id="general-dialog" aria-labelledby="general-heading"><form id="general-form">
     <h2 id="general-heading">General note</h2>
@@ -158,6 +177,106 @@
     <p class="hint">Case-insensitive whole path segments, anywhere in a URL path, including descendants. For example /login also matches /auth/login. Query strings are ignored. Changes affect future captures only.</p>
     <div class="actions"><button type="button" data-close="sensitive-dialog">Cancel</button><button type="submit" class="primary">Save paths</button></div>
   </form></dialog>
+  <dialog id="agent-settings" class="agent-dialog" aria-labelledby="agent-settings-title">
+    <header class="agent-modal-header"><h2 id="agent-settings-title">Agents</h2><span id="agent-settings-count" class="hint"></span></header>
+    <div class="agent-modal-body">
+      <h3 class="agent-eyebrow">1 · What an approved agent may do</h3>
+      <div class="agent-box">
+        <p><strong>Read only</strong> · List and open findings.</p>
+        <p><strong>Read and manage</strong> (default) · Also take, release, resolve with a reply or link, and archive findings. Choose permission and scope when approving each connection.</p>
+      </div>
+      <label class="agent-check"><input id="agent-ask-archive" type="checkbox"> Ask me before an agent archives</label>
+      <h3 class="agent-eyebrow">2 · Add Lookover to your agent</h3>
+      <div id="agent-config-controls" hidden>
+        <p class="hint">This endpoint runs only on this computer while Lookover is open. Treat the connection secret like a password.</p>
+        <h4 id="agent-mcp-heading">MCP configuration</h4>
+        <pre id="agent-mcp-config" aria-labelledby="agent-mcp-heading"></pre>
+        <h4 id="agent-cli-heading">CLI command</h4>
+        <p class="hint">Run from the Lookover checkout. Replace the session-file path with a private path you choose.</p>
+        <pre id="agent-cli-config" aria-labelledby="agent-cli-heading"></pre>
+        <div class="agent-controls">
+          <button id="agent-copy-config" type="button">Copy MCP config</button>
+          <button id="agent-copy-cli" type="button">Copy CLI command</button>
+          <button id="agent-reveal-config" type="button" aria-pressed="false">Reveal secret</button>
+          <button id="agent-rotate-secret" type="button">Rotate secret…</button>
+        </div>
+      </div>
+      <p id="agent-config-unavailable" class="agent-box hint">The local agent endpoint is unavailable.</p>
+      <h3 class="agent-eyebrow">3 · Approve it when it connects</h3>
+      <p class="agent-box hint">When an agent connects, Lookover asks you to approve its access to a workspace or folder before it can read anything.</p>
+      <p class="agent-privacy"><strong>Agents get findings only:</strong> notes, pane context, URLs, selectors and allowed screenshots. Never credentials, live pages, input values, sessions, cookies or control of a page.</p>
+      <p id="agent-settings-message" class="agent-message" role="status"></p>
+    </div>
+    <footer class="agent-modal-footer">
+      <button id="agent-settings-activity" class="agent-link" type="button" aria-haspopup="dialog">See all agent activity</button>
+      <button id="agent-settings-close" type="button" class="primary" data-close="agent-settings">Done</button>
+    </footer>
+  </dialog>
+  <dialog id="agent-approval" class="agent-dialog" aria-labelledby="agent-approval-title">
+    <header class="agent-modal-header"><h2 id="agent-approval-title">An agent wants to connect</h2></header>
+    <div class="agent-modal-body">
+      <p id="agent-approval-name"></p>
+      <dl class="agent-box agent-facts">
+        <dt>Reported program</dt><dd id="agent-approval-program"></dd>
+        <dt>Default permission</dt><dd>Read and manage findings</dd>
+      </dl>
+      <label for="agent-approval-scope">Agent access scope</label>
+      <select id="agent-approval-scope"></select>
+      <p class="agent-privacy"><strong>Agents get findings only.</strong> They never get credentials or access to live pages and cannot change your note.</p>
+      <p id="agent-approval-error" class="note-error" role="alert"></p>
+    </div>
+    <footer class="agent-modal-footer">
+      <button id="agent-refuse" type="button">Refuse</button>
+      <button id="agent-allow-read" type="button">Allow read only</button>
+      <button id="agent-allow" type="button" class="primary">Allow</button>
+    </footer>
+  </dialog>
+  <dialog id="agent-archive" class="agent-dialog" aria-labelledby="agent-archive-title">
+    <header class="agent-modal-header"><h2 id="agent-archive-title">An agent wants to archive a finding</h2></header>
+    <div class="agent-modal-body">
+      <p id="agent-archive-name"></p>
+      <p id="agent-archive-note" class="agent-box"></p>
+      <p class="hint">Archiving removes the finding from the active list. You can restore it later; its note, screenshot and history are kept.</p>
+      <p id="agent-archive-error" class="note-error" role="alert"></p>
+    </div>
+    <footer class="agent-modal-footer">
+      <button id="agent-archive-refuse" type="button">Refuse archive</button>
+      <button id="agent-archive-allow" type="button" class="primary">Allow archive</button>
+    </footer>
+  </dialog>
+  <dialog id="agent-activity" class="agent-dialog" aria-labelledby="agent-activity-title">
+    <header class="agent-modal-header"><h2 id="agent-activity-title">Agent activity</h2><span class="hint">Who changed findings, and when</span></header>
+    <div class="agent-modal-body">
+      <div class="agent-controls">
+        <select id="agent-activity-period" aria-label="Activity period"><option value="since">Since you last looked</option><option value="today">Today</option><option value="all">All time</option></select>
+        <select id="agent-activity-scope" aria-label="Activity scope"></select>
+        <select id="agent-activity-actor" aria-label="Activity actor"><option value="">All actors</option></select>
+        <label class="agent-check"><input id="agent-activity-changes" type="checkbox"> Changes only</label>
+      </div>
+      <p id="agent-activity-empty" class="agent-box hint" hidden></p>
+      <ol id="agent-activity-list" aria-label="Finding events"></ol>
+      <p id="agent-activity-message" class="agent-message" role="status"></p>
+    </div>
+    <footer class="agent-modal-footer">
+      <span id="agent-activity-total" class="hint"></span>
+      <button id="agent-activity-close" type="button" data-close="agent-activity">Close</button>
+      <button id="agent-mark-seen" type="button" class="primary" title="Mark activity in all workspaces and folders as seen">Mark all as seen</button>
+    </footer>
+  </dialog>
+  <dialog id="agent-loss" class="agent-dialog" aria-labelledby="agent-loss-title">
+    <header class="agent-modal-header"><h2 id="agent-loss-title">An agent dropped out</h2></header>
+    <div class="agent-modal-body">
+      <p id="agent-loss-description" class="agent-loss-message"></p>
+      <h3 id="agent-loss-held" class="agent-eyebrow"></h3>
+      <div id="agent-loss-items" class="agent-box"></div>
+      <p class="hint">Releasing puts selected findings back to Sent so you or another agent can pick them up. Its earlier changes stay in each finding’s history.</p>
+      <p id="agent-loss-error" class="note-error" role="alert"></p>
+    </div>
+    <footer class="agent-modal-footer">
+      <button id="agent-loss-leave" type="button">Leave as taken</button>
+      <button id="agent-loss-release" type="button" class="primary">Release items</button>
+    </footer>
+  </dialog>
   <script type="module" src="/src/index.ts"></script>
 </body>
 </html>

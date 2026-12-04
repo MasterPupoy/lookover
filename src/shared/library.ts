@@ -1,3 +1,4 @@
+import { findingStage } from './agent-findings'
 import type { AppState, Finding, FindingScope, Pane, Workspace, WorkspaceCommand, WorkspaceFolder } from './model'
 import { emptyTiling, type Tile, type Tiling } from './tiling'
 
@@ -182,7 +183,7 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
         const { workspace, panesById } = copy(current, command.name, command.folderId, !!command.useCurrentUrls)
         item = workspace
         if (command.includeUnsent) findings = findings.map(finding => {
-          if (finding.workspaceId !== current.id || finding.exportedAt || finding.archivedAt) return finding
+          if (finding.workspaceId !== current.id || findingStage(finding) !== 'unsent' || finding.archivedAt) return finding
           const paneId = finding.paneId && panesById.get(finding.paneId)
           const moved = { ...finding, workspaceId: item.id }
           return paneId ? { ...moved, paneId, ...(finding.paneSnapshot ? { paneSnapshot: { ...finding.paneSnapshot, id: paneId } } : {}) } : moved
