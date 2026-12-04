@@ -133,6 +133,22 @@ Build and review in order:
 
 Part 1 was reviewed before parts 2–4 began. Chord recording offers the default and two alternatives (Cmd/Ctrl+Shift+L or Shift+Y) without taking the existing chrome shortcuts. Pick by letter labels common visible elements in the current page, then uses the same capture and sensitive-path rules as mouse Pick. The [tiling design](../design/tiling/) is the visual reference. Workspaces and their switcher, import/export, agent access and the icon are not in this slice.
 
+## Sixth slice: workspaces
+
+Operator decisions, verbatim:
+
+> lets hold off on this thing where we keep creds, we build this last probably, agents could be the next one
+
+> scenarios is a "usecase" of the subdirs or workspace right.we don't bake in scenarios perse
+
+The [workspace design](../design/workspaces/) is the visual reference. Existing panes and findings become **My workspace** without changing the panes' sessions. Workspaces save their panes, context, URLs, split layout and parked panes. Nested folders organise workspaces; the switcher and temporary Library make them reachable by mouse, with Space also opening the switcher in opt-in workspace mode.
+
+Switching parks live panes. Up to 16 panes can stay live across all workspaces; nothing sleeps automatically to make room. Explicit sleep keeps pane setup, URL and login but loses the live page state. Duplicating a workspace or folder copies pane setup and layout, sharing each source pane's existing browser partition, but copies no findings. Ordinary new panes still get independent partitions; link-opened and shared-login copies still use their source partition. Neither deletion nor sleep clears browser site data.
+
+Folder overviews list their workspaces with pane and active/unsent findings counts. The findings rail and its existing Copy for agent and Export batch actions scope to the workspace or folder. Deleting a workspace removes its panes and setup and archives its findings in the folder's archived view (or the Library-wide archived view for a root workspace); site data and existing exports remain untouched.
+
+Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model. Workspace file import/export and its management-menu item, the app icon, agent access, and named/shared or per-role login management are out of scope. Agent access is next; credential/login management comes last.
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):
@@ -143,7 +159,7 @@ Raw (2026-12-04):
 
 Interpretation, to be confirmed before building:
 
-- **Workspaces:** a workspace gathers panes, saved pages/links and notes; workspaces nest in folders to organise scenarios. Open: whether logins are per workspace or shared across workspaces for the same role.
+- **Workspaces:** see the [sixth slice](#sixth-slice-workspaces); no longer backlog.
 - **Import/export (Postman-style):** a workspace or folder exports to one file (structure, links, pane setup, notes; never cookies or credentials) that a peer can import.
 
 Raw (2026-12-04):
