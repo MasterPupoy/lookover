@@ -26,6 +26,11 @@ Design exploration for problem 2 of the [backlog brief](../backlog-brief.md). No
 | `09-empty-library` | Empty: no workspaces yet, three unsaved panes. |
 | `10-laptop-library-drawer` | Laptop width. |
 | `11-error-pane-limit` | Error: 16 panes already running; choose a workspace to put to sleep. |
+| `12-manage-workspace-menu` | Managing: a workspace's menu (open, rename, duplicate, move to folder, export, sleep, delete). |
+| `13-manage-move-and-new-folder` | Managing: dragging a workspace into another folder, and naming a new subfolder inline. |
+| `14-folder-overview` | A folder used as a test run: its scenarios with step progress, findings and status, and "Duplicate folder for the next release". |
+| `15-delete-workspace` | Deleting a workspace: what is removed, what happens to its notes, and that logins are untouched. |
+| `20` to `25` (`use-1` … `use-6`) | Walkthrough of one way to use folders: a release check from picking a scenario to handing over the folder's findings. See "Flow: a release check" below. |
 
 ## Flows
 
@@ -41,6 +46,17 @@ Design exploration for problem 2 of the [backlog brief](../backlog-brief.md). No
 2. The current workspace's panes are parked offscreen and keep running. The target's panes move in. If they were running, this is instant. If the workspace was asleep, each pane shows "Waking…" and reopens at its last URL (`04`).
 3. The status line says what happened to the workspace left behind. The rail now shows the new workspace's findings and steps.
 4. If the running-pane budget is full, the switch stops at `11` first.
+
+**A release check, using a folder as the test run**
+
+1. `20`: open the folder `Smoke checks / Release 4.2`. It lists six scenarios, none run. Open the first.
+2. `21`: the scenario's panes come up, signed in, with its steps in the rail. Each step names the role and saved link to use.
+3. `22`: a step fails. Mark it failed, pick the element, write the note; the note is linked to the step.
+4. `23`: all steps marked. The rail offers the next scenario in the folder.
+5. `24`: the folder overview shows one scenario done with a failed step.
+6. `25`: at the end, the findings rail is scoped to the folder and everything is handed over at once.
+
+For the next release, "Duplicate folder for the next release" copies the panes, links and steps into `Release 4.3` with results and notes empty.
 
 ## The login question, both ways
 
