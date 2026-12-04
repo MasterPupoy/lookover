@@ -125,6 +125,12 @@ Raw (2026-12-04):
 - **Core domain with ports (re-architecture):** a central domain (panes, sessions, findings, notes, exports, workspaces) with no Electron or UI imports, reached only through named ports. Each port lists the capabilities an implementation must provide, so a part can be rewritten or swapped (for example the browser engine, capture, storage, clipboard, export format, picker) by writing a new adapter that meets that list and passes the same contract tests. Candidate ports to validate: browser surface (create/park/resize a pane, isolated and shared sessions, navigation, new-window handling), element picker, page capture, state store, capture store, clipboard, export writer, app shell/IPC. The directory layout follows the seams (`domain/`, `ports/`, `adapters/<tech>/`, `app/`).
 - **Capability list:** a maintained document of what the app can do today, each capability mapped to the port and adapter that provide it and the test that proves it. Kept in step with every behaviour change; it is the checklist a replacement adapter (e.g. a non-Electron engine) has to meet.
 
+Raw (2026-12-04):
+
+> backlog: the idea is we have a way for our users to connect their agents against the app as well to just read the backlog and manage the items.
+
+- **Agent connection:** a user connects their own coding agent to the running app so the agent can read the findings queue (notes, pane context, URLs, selectors, screenshots) and manage items (mark them taken or resolved, reply on a finding, archive) instead of relying only on copied text and export folders. This is the deferred MCP endpoint; the app still never runs an agent itself. Constraints to keep: local only (stdio or a loopback port, no cloud relay); the user explicitly connects and can disconnect an agent, and the app shows what each agent changed; agents get findings data only, never pane sessions, cookies or page control; sensitive-path findings stay minimal. Open: which item states and actions agents may use (for example a `resolved` state alongside sent/archived), whether agents may create findings, and how this maps to workspaces once those exist.
+
 ## Maintained area
 
 One app area, maintained with this product contract. Entry points are listed in `AGENTS.md`.
