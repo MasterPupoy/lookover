@@ -7,12 +7,12 @@ Reviewers need to compare a live web app across roles without sharing one login 
 ## Frame
 
 - **Audience:** reviewers and coding agents working on web applications. No app accounts or cloud service are required.
-- **Outcome:** one desktop window shows several live panes of the same web app, each logged in as a different role. The reviewer clicks elements in any pane, writes notes, and the notes queue up with role, URL, element context and a screenshot. Nothing is sent anywhere until the reviewer exports the batch, which an agent then reads in one go.
+- **Outcome:** one desktop window shows several live panes of the same web app, each logged in as a different role. The reviewer clicks elements in any pane, writes notes, and the notes queue up with role, URL, element context and a screenshot for deliberate hand-off by copy, export or an approved local connection.
 - **Performance:** the app is panes plus a thin shell. No design canvas, no repo copies, no dev-server management, no built-in agent. Keep the renderer light.
 
 ## Boundaries
 
-- The app never edits target code and never runs an agent. Its output is clipboard text and files; an MCP endpoint remains deferred.
+- The app never edits target code and never runs an agent. Output stays on this machine: clipboard text, files and explicitly approved loopback connections.
 - No third-party code copied from Onlook or Agentation. Agentation is PolyForm Shield licensed; its output format may inspire ours, its code may not be used.
 - No telemetry, no network calls except to the pages the reviewer opens.
 - Remote creation and publishing require explicit maintainer authorization.
@@ -31,7 +31,7 @@ Reviewers need to compare a live web app across roles without sharing one login 
 ## Assumptions
 
 - Two to four panes cover real RBAC reviews.
-- File export (Markdown + JSON + PNGs) is enough for agents until slice 2 adds MCP.
+- Copy and file export (Markdown + JSON + PNGs) remain available without connecting an agent.
 
 ## Unknowns
 
@@ -151,6 +151,25 @@ Folders and workspaces are generic: there are no scenario steps, pass/fail resul
 
 Status: implemented. See [local use](../local-use.md#workspaces-and-folders) and the [capability checklist](../capabilities.md#workspaces-and-folders) for operation and automated proof.
 
+## Seventh slice: agent access
+
+Operator decisions, verbatim (2026-12-04):
+
+> - Transport: **MCP plus a small `lookover` CLI** for scripts that speak neither. MCP server bound to 127.0.0.1 only, running only while Lookover runs.
+> - Default permission at approval: **read and manage** (take, resolve with reply and link, archive with the "Ask me before an agent archives" switch available); read only selectable per agent.
+> - Agents may **not create findings** in this release.
+> - Scope: **the reviewer picks a workspace or folder when approving** an agent (default: the current workspace). The agent sees and acts only within that scope.
+
+The first scope is read, write and an append-only audit of findings. Approved agents can list and fetch findings in scope with their approved capture context; manage permission adds take, release, resolve with reply and optional link, and archive. Only the reviewer can reopen, take back, restore or edit the reviewer's note. Reading an unsent finding moves it to Sent; the line is Not sent → Sent → Taken → Resolved, with archive separate. The audit records who, when, what, before and after; the reviewer can inspect a card's history or scoped activity.
+
+Agents never receive credentials, cookies, live site data, input values, access to browser sessions or page control. Sensitive-path findings stay minimal. They cannot change the reviewer's note text. Copy and export remain available without connecting an agent.
+
+Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agents creating findings, credential/login management, workspace import/export and cloud services are out of scope. Credential/login management remains last.
+
+Existing intent (operator, 2026-12-04):
+
+> yeah, i think the first few features for agents is the management of our items, currently the only usecase i have is for agents to read my stuff and prolly create issues or send the items to my fleet etc. which i think is agent work. we just need to provide a clean interface to make the readwrite and audit of what happened  seamless
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):
@@ -170,23 +189,6 @@ Raw (2026-12-04):
 
 - **Core domain with ports (re-architecture):** a central domain (panes, sessions, findings, notes, exports, workspaces) with no Electron or UI imports, reached only through named ports. Each port lists the capabilities an implementation must provide, so a part can be rewritten or swapped (for example the browser engine, capture, storage, clipboard, export format, picker) by writing a new adapter that meets that list and passes the same contract tests. Candidate ports to validate: browser surface (create/park/resize a pane, isolated and shared sessions, navigation, new-window handling), element picker, page capture, state store, capture store, clipboard, export writer, app shell/IPC. The directory layout follows the seams (`domain/`, `ports/`, `adapters/<tech>/`, `app/`).
 - **Capability list:** [docs/capabilities.md](../capabilities.md) now exists as the first step of the core-domain work above. It maps current behavior to its implementation, candidate port and automated proof, and is the checklist a replacement adapter must meet.
-
-Raw (2026-12-04):
-
-> backlog: the idea is we have a way for our users to connect their agents against the app as well to just read the backlog and manage the items.
-
-- **Agent connection:** a user connects their own coding agent to the running app so the agent can read the findings queue (notes, pane context, URLs, selectors, screenshots) and manage items instead of relying only on copied text and export folders. This is the deferred MCP endpoint; the app still never runs an agent itself. Constraints to keep: local only (stdio or a loopback port, no cloud relay); the user explicitly connects and can disconnect an agent; agents get findings data only, never pane sessions, cookies or page control; sensitive-path findings stay minimal.
-
-  Operator follow-up (2026-12-04):
-
-  > yeah, i think the first few features for agents is the management of our items, currently the only usecase i have is for agents to read my stuff and prolly create issues or send the items to my fleet etc. which i think is agent work. we just need to provide a clean interface to make the readwrite and audit of what happened  seamless
-
-  First scope, therefore: **read, write and audit of items**, nothing more.
-  - **Read:** list and filter findings (status, archive, pane, kind, text), fetch one finding with its pane context and screenshot.
-  - **Write:** change an item's state, add a reply or link to a finding (for example the issue URL an agent created), archive and restore. Edits to the reviewer's own note stay with the reviewer.
-  - **Audit:** every agent read-write is recorded as an append-only event on the finding (which agent, when, what changed, before and after), visible on the card and in exports, so the reviewer can see what happened without asking the agent.
-  - **Out of the app:** creating issues, dispatching items to a fleet, and any other follow-up action are agent work. The app only records what the agent reports back (for example a link and a state).
-  - Open: the item state set (e.g. `taken`, `resolved` alongside sent/archived), how an agent identifies itself, and whether agents may create findings later.
 
 ## Maintained area
 
