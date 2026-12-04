@@ -18,7 +18,7 @@ Get the latest build from [GitHub Releases](https://github.com/odjhey/lookover/r
 | macOS, Apple silicon | `*-mac-arm64.dmg` (or `.zip`) |
 | macOS, Intel | `*-mac-x64.dmg` (or `.zip`) |
 | Windows, x64 | `*-windows-x64-setup.exe` to install, or `*-windows-x64-portable.exe` |
-| Linux, x64 | `*-linux-x64.AppImage`, or `*-linux-x64.deb` for Debian/Ubuntu |
+| Linux, x64 | `*-linux-x86_64.AppImage`, or `*-linux-amd64.deb` for Debian/Ubuntu |
 
 ### First launch
 
