@@ -462,9 +462,9 @@ async function start(): Promise<void> {
     return agents
   }
   handle('review:agent-status', async () => agents?.status() ?? {
-    endpoint: null, paused: false, askBeforeArchive: false, connections: [], prompts: [], losses: []
+    endpoint: null, paused: false, askBeforeArchive: false, approvals: [], connections: [], prompts: [], losses: []
   })
-  handle('review:agent-config', async () => requireAgentServer().config())
+  handle('review:agent-config', async id => requireAgentServer().config(id === undefined ? undefined : text(id, 80)))
   handle('review:agent-command', async value => requireAgentServer().command(agentCommandSchema.parse(value)))
   handle('review:agent-open-link', async value => { await shell.openExternal(agentLinkSchema.parse(value)) })
   handle('review:agent-review-finding', async (id, value, rawSequence) => {

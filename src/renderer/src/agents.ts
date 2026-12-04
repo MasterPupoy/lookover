@@ -82,6 +82,8 @@ export function createAgentUI(opts: {
   const activityChanges = $<HTMLInputElement>('agent-activity-changes')
   const markSeen = $<HTMLButtonElement>('agent-mark-seen')
   const configReveal = $<HTMLButtonElement>('agent-reveal-config')
+  const configChoice = $<HTMLSelectElement>('agent-config-choice')
+  const revoke = $<HTMLButtonElement>('agent-revoke')
   const askArchive = $<HTMLInputElement>('agent-ask-archive')
   const historyOpen = new Set<string>()
   const releasing = new Set<string>()
@@ -340,6 +342,20 @@ export function createAgentUI(opts: {
   function renderConfig(): void {
     if (!settings.open) return
     const endpoint = agentStatus?.endpoint
+    const approvals = agentStatus?.approvals ?? []
+    const previous = configChoice.value
+    updateOptions(configChoice, [['', 'New agent'], ...approvals.map(agent => [agent.id, agent.name] as [string, string])], previous)
+    if (configChoice.value !== previous) {
+      revealVersion++
+      secret = undefined
+    }
+    const selected = approvals.find(agent => agent.id === configChoice.value)
+    $('agent-config-detail').textContent = selected
+      ? `${selected.program} · ${selected.permission === 'manage' ? 'Read and manage' : 'Read only'} · ${opts.scopeLabel(selected.scope)}`
+      : 'Copy a setup configuration for one new agent.'
+    configChoice.disabled = configBusy || !endpoint
+    revoke.hidden = !selected
+    revoke.disabled = configBusy || !endpoint
     $('agent-config-controls').hidden = !endpoint
     $('agent-config-unavailable').hidden = !!endpoint
     if (endpoint) {
@@ -365,7 +381,9 @@ export function createAgentUI(opts: {
     configBusy = true
     renderConfig()
     try {
-      const { endpoint, secret: token } = await api.agentConfig()
+      const { endpoint, secret: token } = secret && agentStatus?.endpoint
+        ? { endpoint: agentStatus.endpoint, secret }
+        : await api.agentConfig(configChoice.value || undefined)
       if (!settings.open || revealVersion !== version) return
       if (kind === 'reveal') secret = token
       else {
@@ -385,6 +403,7 @@ export function createAgentUI(opts: {
     opts.closeMenus()
     settingsTrigger = trigger
     settingsMessage('')
+    configChoice.value = ''
     settings.showModal()
     renderConnectionStatus()
   }
@@ -412,11 +431,11 @@ export function createAgentUI(opts: {
     const connections = $('agent-connections')
     const focused = document.activeElement?.closest<HTMLElement>('.agent-connection')?.dataset.agentId
     let focusTarget: HTMLElement | undefined
-    const sessions = new Map((agentStatus?.connections ?? []).map(agent => [agent.id, { changes: 0, reads: 0, last: undefined as FindingEvent | undefined }]))
+    const sessions = new Map((agentStatus?.connections ?? []).map(agent => [agent.id, { since: agent.connectedAt, changes: 0, reads: 0, last: undefined as FindingEvent | undefined }]))
     for (const finding of opts.state().findings) for (const event of finding.history ?? []) {
       if (event.actor.kind !== 'agent') continue
       const session = sessions.get(event.actor.agent.id)
-      if (!session) continue
+      if (!session || event.at < session.since) continue
       if (event.action === 'read') session.reads++
       if (stateChanged(event)) {
         session.changes++
@@ -438,7 +457,7 @@ export function createAgentUI(opts: {
       const { reads, changes, last } = sessions.get(agent.id)!
       const summary = node('p', `${reads} ${reads === 1 ? 'read' : 'reads'} · ${changes} ${changes === 1 ? 'change' : 'changes'} this session`, 'hint')
       if (last) summary.append(` · Last: ${eventLabels[last.action].toLowerCase()} at `, timeNode(last.at))
-      const disconnect = button('Disconnect now', () => runCommand({ kind: 'disconnect', id: agent.id }, 'Agent disconnected.'))
+      const disconnect = button('Disconnect now', () => runCommand({ kind: 'disconnect', id: agent.id }, 'Session disconnected. Approval kept.'))
       disconnect.className = 'agent-danger'
       if (focused === agent.id) focusTarget = disconnect
       row.append(identity, info, summary, disconnect)
@@ -588,8 +607,18 @@ export function createAgentUI(opts: {
     if (secret) hideSecret()
     else void readConfig('reveal')
   })
+  configChoice.addEventListener('change', () => {
+    hideSecret()
+    settingsMessage('')
+  })
+  revoke.addEventListener('click', () => {
+    const selected = agentStatus?.approvals.find(approval => approval.id === configChoice.value)
+    if (!selected || !window.confirm(`Revoke approval for “${selected.name}”? This ends its session and blocks its current configuration.`)) return
+    hideSecret()
+    runCommand({ kind: 'revoke', id: selected.id }, 'Agent approval revoked.', settingsMessage)
+  })
   $('agent-rotate-secret').addEventListener('click', () => {
-    if (!window.confirm('Rotate the connection secret? All agents will be disconnected and will need the new config and your approval.')) return
+    if (!window.confirm('Rotate the connection secrets? All agents will be disconnected, their approvals removed, and their old configurations blocked.')) return
     hideSecret()
     configBusy = true
     renderConfig()

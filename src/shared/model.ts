@@ -133,7 +133,7 @@ export interface ReviewAPI {
   reviewFinding(id: string, action: ReviewerFindingAction, sequence?: number): Promise<AppState>
   openAgentLink(link: string): Promise<void>
   agentStatus(): Promise<AgentStatus>
-  agentConfig(): Promise<AgentConfig>
+  agentConfig(approvalId?: string): Promise<AgentConfig>
   agentCommand(command: AgentCommand): Promise<AgentStatus>
   addGeneralNote(note: string, paneId?: string): Promise<AppState>
   deleteFinding(id: string, scope?: FindingScope): Promise<AppState>

@@ -7,7 +7,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { findingActivity, findingState, recordFindingChanges } from '../shared/agent-findings'
-import { agentCursorSchema, agentLinkSchema, agentNameSchema, agentReplySchema } from '../shared/agent-schema'
+import { agentCursorSchema, agentIdentitySchema, agentLinkSchema, agentNameSchema, agentReplySchema, agentScopeSchema } from '../shared/agent-schema'
 import type { AgentCommand, AgentConfig, AgentConnection, AgentIdentity, AgentLoss, AgentPrompt, AgentStatus, FindingChange } from '../shared/agent-types'
 import { agentFinding } from '../shared/agent-view'
 import { inScope } from '../shared/library'
@@ -21,12 +21,17 @@ const idleTimeout = 15 * 60_000
 const reconnectGrace = 15_000
 const sessionLimit = 24
 const promptLimit = 8
+const approvalSchema = agentIdentitySchema.extend({
+  permission: z.enum(['read', 'manage']), scope: agentScopeSchema, secret: z.string().regex(/^[a-f0-9]{64}$/)
+})
+type StoredApproval = z.infer<typeof approvalSchema>
 const configSchema = z.object({
-  secret: z.string().regex(/^[a-f0-9]{64}$/), port: z.number().int().min(0).max(65535), askBeforeArchive: z.boolean()
+  port: z.number().int().min(0).max(65535), askBeforeArchive: z.boolean(),
+  approvals: z.array(approvalSchema).default([])
 })
 const findingId = { id: z.uuid() }
 const limit = z.number().int().min(1).max(100).default(50)
-const identity = ({ id, name, program }: AgentConnection): AgentIdentity => ({ id, name, program })
+const identity = ({ id, name, program }: AgentIdentity): AgentIdentity => ({ id, name, program })
 const secretBytes = (): string => randomBytes(32).toString('hex')
 const now = (): string => new Date().toISOString()
 
@@ -47,6 +52,7 @@ interface Peer {
 type Decision = Extract<AgentCommand, { kind: 'approve' | 'refuse' | 'confirmArchive' }>
 interface Pending {
   prompt: AgentPrompt
+  setupSecret?: string
   settle(decision?: Decision): void
 }
 
@@ -85,11 +91,12 @@ function result(structuredContent: Record<string, unknown>, png?: string): CallT
 }
 
 export class AgentServer {
-  private settings = { secret: secretBytes(), port: 0, askBeforeArchive: false }
+  private settings: z.infer<typeof configSchema> = { port: 0, askBeforeArchive: false, approvals: [] }
   private endpoint: string | null = null
   private paused = false
   private approvalEpoch = 0
   private readonly peers = new Map<string, Peer>()
+  private readonly setups = new Set<string>()
   private readonly pending = new Map<string, Pending>()
   private readonly losses = new Map<string, AgentLoss>()
   private timer: NodeJS.Timeout | undefined
@@ -145,14 +152,26 @@ export class AgentServer {
     this.settings = settings
   }
 
-  config(): AgentConfig {
+  config(approvalId?: string): AgentConfig {
     if (!this.endpoint) throw new Error('Local agent access is unavailable.')
-    return { endpoint: this.endpoint, secret: this.settings.secret }
+    if (approvalId !== undefined) {
+      const approval = this.settings.approvals.find(approval => approval.id === approvalId)
+      if (!approval) throw new Error('This agent approval has ended.')
+      return { endpoint: this.endpoint, secret: approval.secret }
+    }
+    if (this.setups.size >= sessionLimit) {
+      const waiting = new Set([...this.pending.values()].map(request => request.setupSecret))
+      for (const secret of this.setups) if (!waiting.has(secret)) { this.setups.delete(secret); break }
+    }
+    const secret = secretBytes()
+    this.setups.add(secret)
+    return { endpoint: this.endpoint, secret }
   }
 
   status(): AgentStatus {
     return {
       endpoint: this.endpoint, paused: this.paused, askBeforeArchive: this.settings.askBeforeArchive,
+      approvals: this.settings.approvals.map(({ id, name, program, scope, permission }) => ({ id, name, program, scope, permission })),
       connections: [...this.peers.values()].map(peer => peer.connection), prompts: [...this.pending.values()].map(value => value.prompt),
       losses: [...this.losses.values()]
     }
@@ -160,7 +179,7 @@ export class AgentServer {
 
   private publish(): void { this.effects.publish(this.status()) }
 
-  private waitFor(prompt: AgentPrompt, signal: AbortSignal): Promise<Decision | undefined> {
+  private waitFor(prompt: AgentPrompt, signal: AbortSignal, setupSecret?: string): Promise<Decision | undefined> {
     if (signal.aborted || this.pending.size >= promptLimit) return Promise.resolve(undefined)
     const { promise, resolve } = Promise.withResolvers<Decision | undefined>()
     const cancel = (): void => settle()
@@ -172,7 +191,7 @@ export class AgentServer {
       resolve(decision)
       this.publish()
     }
-    this.pending.set(prompt.id, { prompt, settle })
+    this.pending.set(prompt.id, { prompt, settle, setupSecret })
     signal.addEventListener('abort', cancel, { once: true })
     this.publish()
     return promise
@@ -206,6 +225,10 @@ export class AgentServer {
           const { scope } = command
           if (request.prompt.kind !== 'connect' || !(scope.kind === 'folder' ? state.folders : state.workspaces).some(item => item.id === scope.id))
             throw new Error('Choose an available workspace or folder for this connection.')
+          if (!request.setupSecret || !this.setups.has(request.setupSecret)) throw new Error('This agent configuration is no longer valid.')
+          const approval: StoredApproval = { ...identity(request.prompt), secret: request.setupSecret, scope, permission: command.permission }
+          await this.save({ ...this.settings, approvals: [...this.settings.approvals, approval] })
+          this.setups.delete(approval.secret)
         }
         if (command.kind === 'confirmArchive' && request.prompt.kind !== 'archive') throw new Error('Not an archive request.')
         request.settle(command)
@@ -216,8 +239,16 @@ export class AgentServer {
         if (entry) this.drop(entry[0], 'disconnected')
         break
       }
+      case 'revoke': {
+        const approvals = this.settings.approvals.filter(approval => approval.id !== command.id)
+        if (approvals.length === this.settings.approvals.length) break
+        await this.save({ ...this.settings, approvals })
+        for (const [id, peer] of this.peers) if (peer.connection.id === command.id) this.drop(id, 'disconnected')
+        break
+      }
       case 'rotate':
-        await this.save({ ...this.settings, secret: secretBytes() })
+        await this.save({ ...this.settings, approvals: [] })
+        this.setups.clear()
         this.approvalEpoch++
         // Existing approvals must not survive a secret rotation.
         for (const request of this.pending.values()) request.settle()
@@ -265,23 +296,29 @@ export class AgentServer {
     this.endpoint = null
   }
 
-  private authenticated(req: IncomingMessage, res: ServerResponse): boolean {
+  private authenticated(req: IncomingMessage, res: ServerResponse): { secret: string; approval?: StoredApproval } | undefined {
     const host = this.endpoint && new URL(this.endpoint).host
     // Node fetch also sends Sec-Fetch-Mode, but not browser site/destination headers.
     if (!host || req.headers.host !== host || req.headers.origin !== undefined ||
         req.headers['sec-fetch-site'] !== undefined || req.headers['sec-fetch-dest'] !== undefined || req.headers['sec-fetch-user'] !== undefined) {
-      replyError(res, 403, 'This MCP endpoint accepts only same-machine non-browser clients.'); return false
+      replyError(res, 403, 'This MCP endpoint accepts only same-machine non-browser clients.'); return
     }
-    const expected = Buffer.from(`Bearer ${this.settings.secret}`)
-    const authorization = Buffer.from(req.headers.authorization ?? '')
-    if (authorization.length !== expected.length || !timingSafeEqual(authorization, expected)) {
-      replyError(res, 401, 'The Lookover connection secret is missing or incorrect.'); return false
+    const secret = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : ''
+    if (secret.length === 64) {
+      const supplied = Buffer.from(secret)
+      if (supplied.length === 64) {
+        const matches = (expected: string) => timingSafeEqual(supplied, Buffer.from(expected))
+        const approval = this.settings.approvals.find(approval => matches(approval.secret))
+        if (approval) return { secret, approval }
+        for (const setup of this.setups) if (matches(setup)) return { secret }
+      }
     }
-    return true
+    replyError(res, 401, 'The Lookover connection secret is missing, expired or incorrect.')
   }
 
   private async request(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!this.authenticated(req, res)) { req.resume(); return }
+    const auth = this.authenticated(req, res)
+    if (!auth) { req.resume(); return }
     if (req.url !== mcpPath) { replyError(res, 404, 'Use the configured MCP endpoint.'); req.resume(); return }
     if (req.method !== 'POST' && req.method !== 'GET' && req.method !== 'DELETE') {
       res.setHeader('Allow', 'GET, POST, DELETE'); replyError(res, 405, 'Unsupported MCP method.'); req.resume(); return
@@ -290,12 +327,17 @@ export class AgentServer {
     res.setHeader('Cache-Control', 'no-store')
     const id = req.headers['mcp-session-id']
     const peer = typeof id === 'string' ? this.peers.get(id) : undefined
-    if (id !== undefined && !peer) { replyError(res, 404, 'This agent session has ended; connect again.'); req.resume(); return }
+    if (id !== undefined && (!peer || peer.connection.id !== auth.approval?.id)) {
+      replyError(res, 404, 'This agent session has ended; connect again.'); req.resume(); return
+    }
     const body = req.method === 'POST' ? await readBody(req, res) : undefined
     if (res.destroyed || res.writableEnded) return
     if (epoch !== this.approvalEpoch) {
       if (this.authenticated(req, res)) replyError(res, 403, 'Connect again after agent connections were reset.')
       return
+    }
+    if (auth.approval ? !this.settings.approvals.includes(auth.approval) : !this.setups.has(auth.secret)) {
+      replyError(res, 401, 'This agent credential is no longer available.'); return
     }
     if (peer && typeof id === 'string') {
       if (this.peers.get(id) !== peer) { replyError(res, 404, 'This agent session has ended; connect again.'); return }
@@ -321,28 +363,41 @@ export class AgentServer {
     if (!req.headers.accept?.includes('application/json') || !req.headers.accept.includes('text/event-stream')) {
       replyError(res, 406, 'Accept application/json and text/event-stream.'); return
     }
-    const program = agentNameSchema.safeParse(body.params.clientInfo.name)
-    const name = agentNameSchema.safeParse(body.params.clientInfo.title ?? body.params.clientInfo.name)
-    if (!program.success || !name.success) { replyError(res, 400, 'Supply a valid agent name and program.'); return }
-    if (this.peers.size >= sessionLimit || this.pending.size >= promptLimit) { replyError(res, 503, 'Too many agent connections.'); return }
     const cancel = new AbortController()
     res.once('close', () => cancel.abort())
-    const prompt: AgentPrompt = { kind: 'connect', id: randomUUID(), name: name.data, program: program.data }
-    const decision = await this.waitFor(prompt, cancel.signal)
-    if (decision?.kind !== 'approve' || cancel.signal.aborted || epoch !== this.approvalEpoch || !this.endpoint) {
-      replyError(res, 403, 'Agent connection was not approved.'); return
+    let approval = auth.approval
+    if (!approval) {
+      const program = agentNameSchema.safeParse(body.params.clientInfo.name)
+      const name = agentNameSchema.safeParse(body.params.clientInfo.title ?? body.params.clientInfo.name)
+      if (!program.success || !name.success) { replyError(res, 400, 'Supply a valid agent name and program.'); return }
+      if ([...this.pending.values()].some(request => request.setupSecret === auth.secret)) {
+        replyError(res, 409, 'This agent configuration is already waiting for approval.'); return
+      }
+      const prompt: AgentPrompt = { kind: 'connect', id: randomUUID(), name: name.data, program: program.data }
+      const decision = await this.waitFor(prompt, cancel.signal, auth.secret)
+      if (decision?.kind === 'approve') approval = this.settings.approvals.find(item => item.id === prompt.id)
+      if (!approval || cancel.signal.aborted || epoch !== this.approvalEpoch || !this.endpoint) {
+        replyError(res, 403, 'Agent connection was not approved.'); return
+      }
     }
-    if (this.peers.size >= sessionLimit) { replyError(res, 503, 'Too many agent connections.'); return }
+    const grant = approval
+    const previousSession = () => {
+      for (const [id, peer] of this.peers) if (peer.connection.id === grant.id) return id
+    }
+    if (this.peers.size >= sessionLimit && !previousSession()) { replyError(res, 503, 'Too many agent connections.'); return }
     const sessionId = randomUUID()
-    const connection: AgentConnection = { id: randomUUID(), name: prompt.name, program: prompt.program,
-      permission: decision.permission, scope: decision.scope, connectedAt: now() }
+    const connection: AgentConnection = { ...identity(grant), permission: grant.permission, scope: grant.scope, connectedAt: now() }
     const mcp = new McpServer({ name: 'Lookover', version: '1.0.0' }, { maxToolInputElements: 24 })
     const transport = new StreamableHTTPServerTransport({
       enableJsonResponse: true, maxRequestBodySize: maximumBody, sessionIdGenerator: () => sessionId,
       onsessioninitialized: () => this.effects.serial(async () => {
-        if (cancel.signal.aborted || epoch !== this.approvalEpoch || !this.endpoint || this.peers.size >= sessionLimit)
-          throw new Error('This approval is no longer available.')
+        const previous = previousSession()
+        if (cancel.signal.aborted || epoch !== this.approvalEpoch || !this.endpoint ||
+            !this.settings.approvals.includes(grant) || (!previous && this.peers.size >= sessionLimit))
+          throw new Error('This approval is no longer available for a new session.')
+        if (previous) this.drop(previous)
         this.peers.set(sessionId, agent)
+        for (const [id, loss] of this.losses) if (loss.agent.id === grant.id) this.losses.delete(id)
         this.publish()
       }),
       onsessionclosed: () => this.effects.serial(async () => this.drop(sessionId, 'lost'))

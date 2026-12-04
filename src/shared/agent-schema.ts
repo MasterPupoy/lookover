@@ -38,6 +38,7 @@ export const agentCommandSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('refuse'), id: requestId }),
   z.strictObject({ kind: z.literal('confirmArchive'), id: requestId }),
   z.strictObject({ kind: z.literal('disconnect'), id: requestId }),
+  z.strictObject({ kind: z.literal('revoke'), id: requestId }),
   z.strictObject({ kind: z.literal('disconnectAll') }),
   z.strictObject({ kind: z.literal('rotate') }),
   z.strictObject({ kind: z.literal('pause'), value: z.boolean() }),

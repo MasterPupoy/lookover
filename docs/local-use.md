@@ -58,13 +58,13 @@ Right-click a link for **Open in new pane**, **Open here**, or **Open in system 
 
 ## Agent access
 
-**More app options → Agents** has the MCP and CLI configuration snippets. They contain a per-install secret; share it only with a trusted client running on this computer. If you rotate the secret, all agents are disconnected and must use the new config. The loopback port is normally stable across relaunches, but changes if the previous port is busy. If it changes, copy the config again.
+**More app options → Agents** has MCP and CLI configuration snippets. Select **New agent** and copy the appropriate snippet for one trusted local client. Each setup has its own secret, which becomes the credential for that approval; it is not a shared password for all your agents. Unapproved setups do not survive an app restart. Select a saved agent to copy its existing config, for example if the loopback port changed because the previous one was busy.
 
-The approval dialog displays the name and program reported by the client, not an OS-verified identity. Choose the current workspace, another workspace, or a folder (including its descendant workspaces). The same scope applies to reads, changes, screenshots and history; moving a workspace into or out of the approved folder changes what that folder contains. Read and manage is the default. **Allow read only** limits the client to listing, opening and reading activity. **Refuse** gives it no session. Approvals last only for the connection; a revoked or ended session and an app relaunch require fresh approval. A session without an open event stream expires after about 15 minutes of inactivity. A client that closes its event stream can reconnect during a short grace period.
+The first approval dialog displays the name and program reported by the client, not an OS-verified identity. Choose a workspace or a folder (including descendant workspaces); reads, changes, screenshots and activity use the same scope. Moving a workspace into or out of the folder changes what the folder contains. **Allow** gives read and manage; **Allow read only** gives listing, opening and reading activity. **Refuse** gives no session or saved approval. An approved secret reconnects under the saved identity, permission and scope, even after restart. Only one live session is kept per approval; opening a new session replaces the previous one. Sessions without an open event stream expire after about 15 minutes of inactivity.
 
-While connected, **◆ Agents** in the app bar opens the connected list. **Pause changes** blocks management commands while allowing audited reads. **Disconnect now** revokes one session; **Disconnect all** revokes all sessions and pending approvals. If a disconnect or relaunch leaves items Taken, review and release them to Sent, or leave them Taken and use **Take back** later; an agent must not assume that reconnecting restores ownership. Turn on **Ask me before an agent archives** to approve or refuse each agent archive. This setting persists.
+The **◆ Agents** chip lists live sessions. **Pause changes** blocks management but allows audited reads. **Disconnect now** and **Disconnect all** end sessions, not approvals. To prevent reconnection, select an agent in **More → Agents** and choose **Revoke approval**. **Rotate secret** revokes every approval and invalidates all old configurations. If a disconnect or restart leaves findings Taken, release them to Sent or leave them assigned to the approved agent, which can finish them when it reconnects. Turn on **Ask me before an agent archives** to approve or refuse each archive; this setting persists.
 
-An agent reading a finding counts as **Sent**; it never changes the reviewer note. **Taken** belongs to the connection that took the finding; only that connection can release or resolve it. **Resolved** includes the agent's reply and optional HTTP(S) link, which Lookover does not open automatically. **Archived** is separate from the state line. **Reopen**, **Take back** and **Restore** are reviewer actions and append to **History**. If a finding becomes resolved while you are typing, the editor keeps the draft and lets you save it with the resolution or save and reopen. The activity overlay shows changes since you last looked by default; filter by workspace or folder, then **Mark all as seen**. Events stay with findings until permanent deletion, and retained events are included in finding hand-offs.
+An agent reading a finding counts as **Sent**; it never changes the reviewer note. A **Taken** finding can be released or resolved by the approved agent that took it. **Resolved** includes the agent's reply and optional HTTP(S) link, which Lookover does not open automatically. **Archived** is separate from the state line. **Reopen**, **Take back** and **Restore** are reviewer actions and append to **History**. If a finding becomes resolved while you are typing, the editor keeps the draft and lets you save it with the resolution or save and reopen. The activity overlay shows changes since you last looked by default; filter by workspace or folder, then **Mark all as seen**. Events stay with findings until permanent deletion, and retained events are included in finding hand-offs.
 
 ### MCP tools
 
@@ -74,7 +74,7 @@ An agent reading a finding counts as **Sent**; it never changes the reviewer not
 | `get_finding` | `id`; returns finding details and available PNG as MCP image content, never a filesystem path. | Read |
 | `get_activity` | Optional `cursor` and `limit`; returns `{events, cursor}` in sequence order. Start at `0`; pass back the returned cursor to read later events. | Read |
 | `take_finding` | `id` of a Sent finding. | Manage |
-| `release_finding` | `id` of a finding this connection holds. | Manage |
+| `release_finding` | `id` of a finding this agent holds. | Manage |
 | `resolve_finding` | `id`, `reply`, optional `link`. | Manage |
 | `archive_finding` | `id`; may wait for reviewer approval. | Manage |
 
@@ -84,7 +84,7 @@ The desktop endpoint uses the official `@modelcontextprotocol/sdk` for Streamabl
 
 ## Storage and exports
 
-All app-owned data lives under Electron's `app.getPath('userData')`, in the product-name directory under the platform's application-data location (see [README](../README.md#data-and-privacy)): `state.json`, `agent-access.json` (connection settings and secret), `captures/`, browser session data, and `exports/`. To isolate a development or test run:
+All app-owned data lives under Electron's `app.getPath('userData')`, in the product-name directory under the platform's application-data location (see [README](../README.md#data-and-privacy)): `state.json`, `agent-access.json` (connection settings, saved approvals and their secrets), `captures/`, browser session data, and `exports/`. To isolate a development or test run:
 
 ```sh
 REVIEW_USER_DATA=/absolute/path/to/disposable-data bun run dev

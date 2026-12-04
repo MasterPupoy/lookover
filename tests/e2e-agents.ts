@@ -67,7 +67,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   const { page, app, base, data } = fixture
   const state = () => page().evaluate(() => window.review.load().then(({ state }) => state))
   const status = () => page().evaluate(() => window.review.agentStatus())
-  const config = () => page().evaluate(() => window.review.agentConfig())
+  const config = (id?: string) => page().evaluate(id => window.review.agentConfig(id), id)
   const loc = (selector: string) => page().locator(selector)
   const button = (name: string) => page().getByRole('button', { name, exact: true })
   const dialog = (name: string) => page().getByRole('dialog', { name, exact: true })
@@ -184,12 +184,12 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   await dialog('Agents').waitFor()
   await loc('#agent-copy-config').waitFor()
   await shot('02-connect-empty')
-  const first = await config()
   await loc('#agent-copy-config').click()
   await dialog('Agents').getByText('MCP config copied.', { exact: true }).waitFor()
   const copiedConfig = await app().evaluate(({ clipboard }) => clipboard.readText())
   const mcpConfig = JSON.parse(copiedConfig).mcpServers.lookover
-  assert(mcpConfig.url === first.endpoint && mcpConfig.headers.Authorization === `Bearer ${first.secret}`)
+  const first: AgentConfig = { endpoint: mcpConfig.url, secret: mcpConfig.headers.Authorization.slice('Bearer '.length) }
+  assert(/^Bearer [a-f0-9]{64}$/.test(mcpConfig.headers.Authorization), 'Config contains a valid bearer')
   assert(!(await loc('#agent-mcp-config').textContent())!.includes(first.secret), 'Copy leaves the secret masked')
   console.log('PASS More Agents copies valid MCP configuration without revealing the secret')
   await loc('#agent-ask-archive').check()
@@ -232,10 +232,11 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     return peer
   }
   try {
-    const refusal = begin(first, 'Proof refused')
+    const refusal = begin(await config(), 'Proof refused')
     await approve('Proof refused', 'Refuse')
     await assert.rejects(refusal.ready, { code: 403, message: /was not approved/ })
     assert.equal((await status()).connections.length, 0)
+    assert.equal((await status()).approvals.length, 0)
 
     const sessionFile = join(data, 'cli-session.json')
     const cli = (args: string[], override: Record<string, string> = {}) => {
@@ -295,7 +296,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.equal((await status()).connections.filter(agent => agent.name === 'Proof CLI').length, 1)
     console.log('PASS CLI validates inputs, reuses a private session file, returns JSON/PNG and records its own audit events')
 
-    const readonly = begin(first, 'Proof read only')
+    const readAccess = await config()
+    const readonly = begin(readAccess, 'Proof read only')
     await approve('Proof read only', 'Allow read only', folderScope)
     await readonly.ready
     assert.deepEqual((await readonly.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
@@ -314,9 +316,11 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert(!scopedActivity.events.some(event => event.findingId === outside.id))
     console.log('PASS refusal grants no session; read-only and folder scoping hold; sensitive capture has no PNG or page secrets')
 
-    const manage = begin(first, 'Proof manager')
+    const manageAccess = await config()
+    const manage = begin(manageAccess, 'Proof manager')
     await approve('Proof manager', 'Allow')
     await manage.ready
+    assert.equal(await rejectedSession(readAccess, manage.transport.sessionId!), 404, 'A different approval cannot use a live session')
     assert.deepEqual((await manage.client.listTools()).tools.map(item => item.name).sort(), tools)
     const call = <T>(name: string, args: Record<string, unknown> = {}) => tool<T>(manage.client, name, args).then(result => result.value)
     for (const name of ['get_finding', 'take_finding', 'archive_finding'])
@@ -443,7 +447,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     const readSession = readonly.transport.sessionId!
     assert(readSession)
     await popover.locator('.agent-connection').filter({ hasText: 'Proof read only' }).getByRole('button', { name: 'Disconnect now', exact: true }).click()
-    assert.equal(await rejectedSession(first, readSession), 404)
+    assert.equal(await rejectedSession(readAccess, readSession), 404)
+    assert((await status()).approvals.some(agent => agent.name === 'Proof read only'), 'Disconnect keeps the approval')
     if (await popover.isVisible()) await loc('#agent-chip').click()
 
     await call('take_finding', { id: resolved.id })
@@ -451,7 +456,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     const lostSession = manage.transport.sessionId!
     assert(lostSession)
     await manage.transport.terminateSession()
-    assert.equal(await rejectedSession(first, lostSession), 404)
+    assert.equal(await rejectedSession(manageAccess, lostSession), 404)
     const loss = dialog('An agent dropped out')
     await loss.getByText('Retire the outdated banner', { exact: true }).waitFor()
     await loss.getByText(/Review button needs clearer copy/).waitFor()
@@ -468,13 +473,16 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     await popover.getByRole('button', { name: 'Disconnect all', exact: true }).click()
     await loc('#agent-chip').waitFor({ state: 'hidden' })
     assert.equal(await rejectedSession(first, cached.id), 404)
-    console.log('PASS pause allows reads, resume restores changes, disconnect one/all revokes immediately, and DELETE loss releases both findings')
+    console.log('PASS pause blocks management; disconnect one/all ends live sessions and DELETE loss releases held findings')
 
-    const prior = begin(first, 'Proof relaunch')
-    await approve('Proof relaunch', 'Allow read only')
+    const priorAccess = await config()
+    const prior = begin(priorAccess, 'Proof relaunch')
+    await approve('Proof relaunch', 'Allow read only', folderScope)
     await prior.ready
     const priorId = prior.transport.sessionId!
     assert(priorId)
+    const priorApproval = (await status()).approvals.find(item => item.name === 'Proof relaunch')!
+    assert(priorApproval)
     const priorState = await state()
     const disk = JSON.parse(await readFile(join(data, 'state.json'), 'utf8')) as AppState
     const priorFindings = JSON.parse(JSON.stringify(priorState.findings)) as AppState['findings']
@@ -483,32 +491,54 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.equal(disk.agentSeen, priorState.agentSeen)
     await fixture.relaunch()
     assert.equal((await status()).connections.length, 0)
+    assert((await status()).askBeforeArchive)
+    assert.deepEqual((await status()).approvals.find(item => item.id === priorApproval.id), priorApproval)
     const restoredState = await state()
     assert.deepEqual(restoredState.findings, priorFindings)
     assert.equal(restoredState.activityCursor, priorState.activityCursor)
     assert.equal(restoredState.agentSeen, priorState.agentSeen)
-    const next = await config()
+    const next = await config(priorApproval.id)
+    assert(next.secret === priorAccess.secret, 'Approved credentials survive restart')
     assert.equal(await rejectedSession(next, priorId), 404)
-    const reapproved = begin(next, 'Proof relaunch')
-    await approve('Proof relaunch', 'Allow read only')
-    await reapproved.ready
-    const { value: replay } = await tool<Activity>(reapproved.client, 'get_activity', { cursor: priorState.agentSeen })
+    const remembered = begin(next, 'Proof client name changed')
+    await remembered.ready
+    const live = await status()
+    assert.equal(live.prompts.length, 0)
+    assert.deepEqual(live.connections.map(({ connectedAt: _at, ...approval }) => approval), [priorApproval])
+    assert.deepEqual((await remembered.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
+    await assert.rejects(tool(remembered.client, 'get_finding', { id: outside.id }))
+    const { value: replay } = await tool<Activity>(remembered.client, 'get_activity', { cursor: priorState.agentSeen })
     assert.equal(replay.cursor, priorState.activityCursor)
     assert(replay.events.some(event => event.action === 'takeBack' && event.findingId === resolved.id && event.actor.kind === 'reviewer'))
-    console.log('PASS relaunch persists notes, state, history and cursors; old session is rejected, reapproval can replay unseen events')
+    console.log('PASS relaunch remembers approvals, permissions, scope, archive preference, finding history and cursors, not sessions')
 
     await loc('#app-more').click()
     await button('Agents').click()
+    await loc('#agent-config-choice').selectOption(priorApproval.id)
+    assert.match((await loc('#agent-config-detail').textContent())!, /Read only.*Scoped fixtures/)
+    await shot('10-saved-approvals')
+    page().once('dialog', confirmation => { void confirmation.accept() })
+    await loc('#agent-revoke').click()
+    await loc('#agent-settings-message').filter({ hasText: 'Agent approval revoked.' }).waitFor()
+    assert(!(await status()).approvals.some(item => item.id === priorApproval.id))
+    assert.equal(await rejectedSession(next, remembered.transport.sessionId!), 401)
+    assert.equal(await postStatus(next.endpoint, { authorization: `Bearer ${next.secret}` }, 'initialize', init), 401)
+    const remaining = begin({ endpoint: next.endpoint, secret: manageAccess.secret }, 'Proof manager')
+    await remaining.ready
+    assert.deepEqual((await remaining.client.listTools()).tools.map(item => item.name).sort(), tools)
+    console.log('PASS revoking one saved approval rejects its session and credential while other approvals still connect')
     page().once('dialog', confirmation => { void confirmation.accept() })
     await loc('#agent-rotate-secret').click()
     await loc('#agent-settings-message').filter({ hasText: /Secret rotated/ }).waitFor()
     assert.equal((await status()).connections.length, 0)
+    assert.equal((await status()).approvals.length, 0)
     const rotated = await config()
-    assert(rotated.secret !== next.secret, 'Rotation must replace the bearer without printing either value')
-    assert.equal(await postStatus(rotated.endpoint, { authorization: `Bearer ${next.secret}` }, 'initialize', init), 401)
-    assert.equal(await rejectedSession(rotated, reapproved.transport.sessionId!), 404)
+    assert(rotated.secret !== manageAccess.secret, 'Rotation must replace credentials without printing them')
+    assert.equal(await postStatus(rotated.endpoint, { authorization: `Bearer ${manageAccess.secret}` }, 'initialize', init), 401)
+    assert.equal(await rejectedSession({ ...manageAccess, endpoint: rotated.endpoint }, remaining.transport.sessionId!), 401)
+    assert.equal(await postStatus(rotated.endpoint, { authorization: `Bearer ${readAccess.secret}` }, 'initialize', init), 401)
     await loc('#agent-settings-close').click()
-    console.log('PASS rotating the bearer invalidates both old credentials and connected sessions')
+    console.log('PASS rotating secrets erases saved approvals and invalidates their credentials and live sessions')
   } finally {
     await Promise.all(clients.map(client => client.close()))
   }

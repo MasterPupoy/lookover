@@ -183,12 +183,15 @@
       <h3 class="agent-eyebrow">1 · What an approved agent may do</h3>
       <div class="agent-box">
         <p><strong>Read only</strong> · List and open findings.</p>
-        <p><strong>Read and manage</strong> (default) · Also take, release, resolve with a reply or link, and archive findings. Choose permission and scope when approving each connection.</p>
+        <p><strong>Read and manage</strong> (default) · Also take, release, resolve with a reply or link, and archive findings. Choose permission and scope on first approval.</p>
       </div>
       <label class="agent-check"><input id="agent-ask-archive" type="checkbox"> Ask me before an agent archives</label>
-      <h3 class="agent-eyebrow">2 · Add Lookover to your agent</h3>
+      <h3 class="agent-eyebrow">2 · Set up or manage an agent</h3>
       <div id="agent-config-controls" hidden>
-        <p class="hint">This endpoint runs only on this computer while Lookover is open. Treat the connection secret like a password.</p>
+        <label for="agent-config-choice">Agent configuration</label>
+        <select id="agent-config-choice"><option value="">New agent</option></select>
+        <p id="agent-config-detail" class="hint"></p>
+        <p class="hint">This endpoint runs only while Lookover is open. Use a separate configuration for each agent and treat its secret like a password.</p>
         <h4 id="agent-mcp-heading">MCP configuration</h4>
         <pre id="agent-mcp-config" aria-labelledby="agent-mcp-heading"></pre>
         <h4 id="agent-cli-heading">CLI command</h4>
@@ -198,12 +201,13 @@
           <button id="agent-copy-config" type="button">Copy MCP config</button>
           <button id="agent-copy-cli" type="button">Copy CLI command</button>
           <button id="agent-reveal-config" type="button" aria-pressed="false">Reveal secret</button>
+          <button id="agent-revoke" type="button" class="agent-danger" hidden>Revoke approval</button>
           <button id="agent-rotate-secret" type="button">Rotate secret…</button>
         </div>
       </div>
       <p id="agent-config-unavailable" class="agent-box hint">The local agent endpoint is unavailable.</p>
       <h3 class="agent-eyebrow">3 · Approve it when it connects</h3>
-      <p class="agent-box hint">When an agent connects, Lookover asks you to approve its access to a workspace or folder before it can read anything.</p>
+      <p class="agent-box hint">Lookover asks for approval the first time a new agent connects. Its permission and scope are remembered after restart. Disconnect ends a session; revoke an approval here to block future connections.</p>
       <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages, cookies, browser sessions or page control. Screenshots are unmasked and can show anything visible on the page, including typed values.</p>
       <p id="agent-settings-message" class="agent-message" role="status"></p>
     </div>
@@ -222,7 +226,7 @@
       </dl>
       <label for="agent-approval-scope">Agent access scope</label>
       <select id="agent-approval-scope"></select>
-      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages or change your note. Screenshots are unmasked and can show typed values and other visible content.</p>
+      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages or change your note. Screenshots are unmasked and can show typed values and other visible content. This approval is remembered until you revoke it.</p>
       <p id="agent-approval-error" class="note-error" role="alert"></p>
     </div>
     <footer class="agent-modal-footer">

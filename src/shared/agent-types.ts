@@ -1,9 +1,11 @@
 export type AgentScope = { kind: 'workspace' | 'folder'; id: string }
 export type AgentPermission = 'read' | 'manage'
 export interface AgentIdentity { id: string; name: string; program: string }
-export interface AgentConnection extends AgentIdentity {
+export interface AgentApproval extends AgentIdentity {
   permission: AgentPermission
   scope: AgentScope
+}
+export interface AgentConnection extends AgentApproval {
   connectedAt: string
 }
 export type AgentPrompt =
@@ -14,6 +16,7 @@ export interface AgentStatus {
   endpoint: string | null
   paused: boolean
   askBeforeArchive: boolean
+  approvals: AgentApproval[]
   connections: AgentConnection[]
   prompts: AgentPrompt[]
   losses: AgentLoss[]
@@ -23,6 +26,7 @@ export type AgentCommand =
   | { kind: 'refuse'; id: string }
   | { kind: 'confirmArchive'; id: string }
   | { kind: 'disconnect'; id: string }
+  | { kind: 'revoke'; id: string }
   | { kind: 'disconnectAll' | 'rotate' }
   | { kind: 'pause' | 'askBeforeArchive'; value: boolean }
   | { kind: 'acknowledgeLoss'; id: string; release: string[] }
