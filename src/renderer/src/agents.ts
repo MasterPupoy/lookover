@@ -1,5 +1,5 @@
 import { findingStage } from '../../shared/agent-findings'
-import type { AgentCommand, AgentIdentity, AgentLoss, AgentPermission, AgentPrompt, AgentScope, AgentStatus, FindingActor, FindingEvent, FindingStage, FindingState, ReviewerFindingAction } from '../../shared/agent-types'
+import type { AgentCommand, AgentConfig, AgentIdentity, AgentLoss, AgentPermission, AgentPrompt, AgentScope, AgentStatus, FindingActor, FindingEvent, FindingStage, FindingState, ReviewerFindingAction } from '../../shared/agent-types'
 import { inScope } from '../../shared/library'
 import type { AppState, Finding, FindingScope, ReviewAPI } from '../../shared/model'
 
@@ -15,6 +15,15 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle:
 const time = (at: string): string => clock.format(new Date(at))
 const scopeKey = (scope: FindingScope): string => 'id' in scope ? `${scope.kind}:${scope.id}` : scope.kind
 const itemCount = (count: number): string => `${count} ${count === 1 ? 'item' : 'items'}`
+const permissionLabels: Record<AgentPermission, string> = { manage: 'Read and manage', read: 'Read only' }
+const clientInstructions = {
+  claude: 'Paste into your terminal and press Enter, then start Claude Code from any folder. Lookover will ask you to approve it.',
+  codex: 'Paste into ~/.codex/config.toml, save, then start Codex. Lookover will ask you to approve it.',
+  cursor: 'Paste into ~/.cursor/mcp.json, save, then restart Cursor. Lookover will ask you to approve it.',
+  other: 'Paste into your client’s MCP settings and start the client. Lookover will ask you to approve it.'
+}
+type SetupClient = keyof typeof clientInstructions
+const clientPreference = 'lookover.agent-client'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag)
@@ -76,6 +85,7 @@ export function createAgentUI(opts: {
   const popover = $('agent-popover')
   const chip = $<HTMLButtonElement>('agent-chip')
   const approvalScope = $<HTMLSelectElement>('agent-approval-scope')
+  const approvalPermission = $<HTMLSelectElement>('agent-approval-permission')
   const activityScope = $<HTMLSelectElement>('agent-activity-scope')
   const activityPeriod = $<HTMLSelectElement>('agent-activity-period')
   const activityActor = $<HTMLSelectElement>('agent-activity-actor')
@@ -83,12 +93,17 @@ export function createAgentUI(opts: {
   const markSeen = $<HTMLButtonElement>('agent-mark-seen')
   const configReveal = $<HTMLButtonElement>('agent-reveal-config')
   const configChoice = $<HTMLSelectElement>('agent-config-choice')
-  const revoke = $<HTMLButtonElement>('agent-revoke')
+  const clientChoice = $<HTMLSelectElement>('agent-client')
+  const copySetup = $<HTMLButtonElement>('agent-copy-setup')
+  const advanced = $<HTMLDetailsElement>('agent-advanced')
+  const rememberedClient = localStorage.getItem(clientPreference)
+  if (rememberedClient && Object.hasOwn(clientInstructions, rememberedClient)) clientChoice.value = rememberedClient
   const askArchive = $<HTMLInputElement>('agent-ask-archive')
   const historyOpen = new Set<string>()
   const releasing = new Set<string>()
   let agentStatus: AgentStatus | undefined
   let statusVersion = 0
+  let setup: AgentConfig | undefined
   let secret: string | undefined
   let revealVersion = 0
   let configBusy = false
@@ -334,10 +349,32 @@ export function createAgentUI(opts: {
   }
 
   function shellQuote(value: string): string { return `'${value.replaceAll("'", "'\\''")}'` }
-  function snippet(kind: 'mcp' | 'cli', endpoint: string, token: string): string {
-    return kind === 'mcp'
-      ? JSON.stringify({ mcpServers: { lookover: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${token}` } } } }, null, 2)
-      : `LOOKOVER_URL=${shellQuote(endpoint)} \\\nLOOKOVER_SECRET=${shellQuote(token)} \\\nLOOKOVER_SESSION_FILE='/path/you/choose/lookover-session' \\\nbun run lookover list`
+  function cliSnippet(endpoint: string, token: string): string {
+    return `LOOKOVER_URL=${shellQuote(endpoint)} \\\nLOOKOVER_SECRET=${shellQuote(token)} \\\nLOOKOVER_SESSION_FILE='/path/you/choose/lookover-session' \\\nbun run lookover list`
+  }
+  function setupSnippet(client: SetupClient, endpoint: string, token: string): string {
+    const headers = { Authorization: `Bearer ${token}` }
+    switch (client) {
+      // https://code.claude.com/docs/en/mcp#option-1-add-a-remote-http-server
+      // https://code.claude.com/docs/en/mcp#user-scope
+      case 'claude':
+        return `claude mcp add --transport http --scope user lookover ${endpoint} --header "Authorization: Bearer ${token}"`
+      // https://developers.openai.com/codex/mcp/#configure-with-configtoml
+      case 'codex':
+        return `[mcp_servers.lookover]\nurl = ${JSON.stringify(endpoint)}\nhttp_headers = { Authorization = ${JSON.stringify(headers.Authorization)} }`
+      // https://cursor.com/guides/coding-agent-mcp#how-to-add-an-mcp-server-in-cursor
+      case 'cursor':
+        return JSON.stringify({ mcpServers: { lookover: { url: endpoint, headers } } }, null, 2)
+      // mcpServers is a client convention, not part of the MCP spec:
+      // https://code.claude.com/docs/en/mcp#an-mcpservers-json-block
+      case 'other':
+        return JSON.stringify({ mcpServers: { lookover: { type: 'http', url: endpoint, headers } } }, null, 2)
+    }
+  }
+  function setupNext(copied = false): void {
+    const next = $('agent-setup-next')
+    next.textContent = `${copied ? 'Copied. ' : ''}${clientInstructions[clientChoice.value as SetupClient]}`
+    next.toggleAttribute('data-copied', copied)
   }
   function renderConfig(): void {
     if (!settings.open) return
@@ -349,61 +386,95 @@ export function createAgentUI(opts: {
       revealVersion++
       secret = undefined
     }
-    const selected = approvals.find(agent => agent.id === configChoice.value)
-    $('agent-config-detail').textContent = selected
-      ? `${selected.program} · ${selected.permission === 'manage' ? 'Read and manage' : 'Read only'} · ${opts.scopeLabel(selected.scope)}`
-      : 'Copy a setup configuration for one new agent.'
-    configChoice.disabled = configBusy || !endpoint
-    revoke.hidden = !selected
-    revoke.disabled = configBusy || !endpoint
+    const disabled = configBusy || !endpoint
+    clientChoice.disabled = configBusy
+    copySetup.disabled = disabled
+    configChoice.disabled = disabled
     $('agent-config-controls').hidden = !endpoint
     $('agent-config-unavailable').hidden = !!endpoint
-    if (endpoint) {
-      $('agent-mcp-config').textContent = snippet('mcp', endpoint, secret ?? '[hidden]')
-      $('agent-cli-config').textContent = snippet('cli', endpoint, secret ?? '[hidden]')
-    } else {
-      $('agent-mcp-config').textContent = ''
-      $('agent-cli-config').textContent = ''
-    }
+    $('agent-mcp-config').textContent = endpoint ? setupSnippet(clientChoice.value as SetupClient, endpoint, secret ?? '[hidden]') : ''
+    $('agent-cli-config').textContent = endpoint ? cliSnippet(endpoint, secret ?? '[hidden]') : ''
+    for (const id of ['agent-copy-cli', 'agent-reveal-config', 'agent-rotate-secret'])
+      $<HTMLButtonElement>(id).disabled = disabled
     configReveal.setAttribute('aria-pressed', String(!!secret))
     configReveal.textContent = secret ? 'Hide secret' : 'Reveal secret'
-    for (const id of ['agent-copy-config', 'agent-copy-cli', 'agent-reveal-config', 'agent-rotate-secret'])
-      $<HTMLButtonElement>(id).disabled = configBusy || !endpoint
   }
   function hideSecret(): void {
     revealVersion++
     secret = undefined
     renderConfig()
   }
-  async function readConfig(kind: 'mcp' | 'cli' | 'reveal'): Promise<void> {
+  async function readConfig(kind: 'setup' | 'cli' | 'reveal'): Promise<void> {
     if (configBusy) return
     const version = revealVersion
+    const client = clientChoice.value as SetupClient
+    const approvalId = configChoice.value || undefined
+    const trigger = document.activeElement
     configBusy = true
+    settingsMessage('')
+    if (kind === 'setup') setupNext()
     renderConfig()
     try {
-      const { endpoint, secret: token } = secret && agentStatus?.endpoint
-        ? { endpoint: agentStatus.endpoint, secret }
-        : await api.agentConfig(configChoice.value || undefined)
+      const access = kind === 'setup' ? await api.agentConfig()
+        : approvalId ? await api.agentConfig(approvalId) : setup ?? await api.agentConfig()
       if (!settings.open || revealVersion !== version) return
-      if (kind === 'reveal') secret = token
+      if (kind === 'reveal') secret = access.secret
       else {
-        await navigator.clipboard.writeText(snippet(kind, endpoint, token))
-        const message = kind === 'mcp' ? 'MCP config copied.' : 'CLI command copied.'
-        settingsMessage(message)
-        opts.status(message)
+        const text = kind === 'setup' ? setupSnippet(client, access.endpoint, access.secret) : cliSnippet(access.endpoint, access.secret)
+        await navigator.clipboard.writeText(text)
+        if (!settings.open || revealVersion !== version) return
+        if (kind === 'setup') {
+          if (!approvalId) secret = undefined
+          setupNext(true)
+        } else settingsMessage('CLI command copied.')
       }
+      if (kind === 'setup' || !approvalId) setup = access
     } catch (error) {
-      settingsMessage(error instanceof Error ? error.message : 'Could not get agent configuration.', true)
+      if (settings.open && revealVersion === version)
+        settingsMessage(error instanceof Error ? error.message : 'Could not get agent configuration.', true)
     } finally {
       configBusy = false
       renderConfig()
+      if (settings.open && document.activeElement === document.body && trigger instanceof HTMLElement)
+        trigger.focus({ preventScroll: true })
     }
+  }
+  function renderApprovedAgents(): void {
+    const list = $('agent-list')
+    const focus = document.activeElement?.closest<HTMLElement>('#agent-list button')
+    let focusTarget: HTMLButtonElement | undefined
+    const connected = new Set(agentStatus?.connections.map(agent => agent.id))
+    const approvals = agentStatus?.approvals ?? []
+    $('agent-list-empty').hidden = approvals.length > 0
+    list.replaceChildren(...[...approvals].sort((a, b) => Number(connected.has(b.id)) - Number(connected.has(a.id))).map(agent => {
+      const live = connected.has(agent.id)
+      const row = node('li', undefined, 'agent-box agent-controls')
+      row.dataset.agentId = agent.id
+      const identity = node('div')
+      identity.append(actorTag(agent), node('p', `${live ? 'Connected' : 'Approved'} · ${permissionLabels[agent.permission]} · ${opts.scopeLabel(agent.scope)}`, 'hint'))
+      const controls = node('div', undefined, 'agent-controls')
+      const disconnect = live ? button('Disconnect', () => runCommand({ kind: 'disconnect', id: agent.id }, 'Session disconnected. Approval kept.', settingsMessage), `Disconnect ${agent.name}`) : undefined
+      if (disconnect) controls.append(disconnect)
+      const revoke = button('Revoke', () => {
+        if (!window.confirm(`Revoke approval for “${agent.name}”? This ends its session and blocks its current configuration.`)) return
+        runCommand({ kind: 'revoke', id: agent.id }, 'Agent approval revoked.', settingsMessage)
+      }, `Revoke ${agent.name}`)
+      revoke.className = 'agent-danger'
+      controls.append(revoke)
+      if (focus?.closest('li')?.dataset.agentId === agent.id)
+        focusTarget = focus.textContent === 'Disconnect' ? disconnect ?? revoke : revoke
+      row.append(identity, controls)
+      return row
+    }))
+    if (focus) (focusTarget ?? copySetup).focus({ preventScroll: true })
   }
   function openSettings(trigger: HTMLElement): void {
     opts.closeMenus()
     settingsTrigger = trigger
     settingsMessage('')
     configChoice.value = ''
+    advanced.open = false
+    setupNext()
     settings.showModal()
     renderConnectionStatus()
   }
@@ -419,7 +490,7 @@ export function createAgentUI(opts: {
       if (fromAgentControl) $('app-more').focus({ preventScroll: true })
     }
     if (settings.open) {
-      $('agent-settings-count').textContent = count ? `${label} connected` : 'None connected'
+      renderApprovedAgents()
       askArchive.checked = agentStatus?.askBeforeArchive ?? false
       askArchive.disabled = !agentStatus
       renderConfig()
@@ -446,7 +517,7 @@ export function createAgentUI(opts: {
       const row = node('section', undefined, 'agent-box agent-connection')
       row.dataset.agentId = agent.id
       const identity = node('div', undefined, 'agent-row')
-      identity.append(actorTag(agent), node('span', agent.permission === 'manage' ? 'Read and manage' : 'Read only', 'hint'))
+      identity.append(actorTag(agent), node('span', permissionLabels[agent.permission], 'hint'))
       const name = agent.scope.kind === 'workspace'
         ? opts.state().workspaces.some(item => item.id === agent.scope.id)
         : opts.state().folders.some(item => item.id === agent.scope.id)
@@ -546,8 +617,12 @@ export function createAgentUI(opts: {
     $(`${dialog.id}-error`).textContent = ''
     if (isLoss(next)) renderLoss(next, true)
     else if (next.kind === 'connect') {
-      $('agent-approval-name').replaceChildren(actorTag({ id: next.id, name: next.name, program: next.program }), ' wants to connect to Lookover.')
-      $('agent-approval-program').textContent = next.program
+      const name = node('strong', next.name)
+      name.dir = 'auto'
+      const program = next.name === next.program ? '' : ` (${next.program})`
+      $('agent-approval-name').replaceChildren(name, `${program} wants access to your findings.`)
+      approvalPermission.value = 'manage'
+      updateApprovalPermission()
       updateApprovalScope(`workspace:${opts.state().activeWorkspaceId}`)
     } else {
       $('agent-archive-name').replaceChildren(actorTag(next.agent), ' wants to archive this finding:')
@@ -578,10 +653,15 @@ export function createAgentUI(opts: {
       refreshPrompt()
     }
   }
-  function approve(permission: AgentPermission): void {
+  function updateApprovalPermission(): void {
+    $('agent-approval-detail').textContent = approvalPermission.value === 'read'
+      ? 'List and open findings, including saved screenshots.'
+      : 'Read findings and screenshots, and take, release, resolve or archive findings.'
+  }
+  function approve(): void {
     if (!activePrompt || isLoss(activePrompt) || activePrompt.kind !== 'connect') return
     const scope = opts.scopes().find((scope): scope is AgentScope => 'id' in scope && scopeKey(scope) === approvalScope.value)
-    if (scope) void decide({ kind: 'approve', id: activePrompt.id, permission, scope }, 'Agent connected.')
+    if (scope) void decide({ kind: 'approve', id: activePrompt.id, permission: approvalPermission.value as AgentPermission, scope }, 'Agent connected.')
   }
   function refuse(): void {
     if (activePrompt && !isLoss(activePrompt)) void decide({ kind: 'refuse', id: activePrompt.id }, 'Agent request refused.')
@@ -593,7 +673,10 @@ export function createAgentUI(opts: {
   }
   function receive(next: AgentStatus): void {
     statusVersion++
-    if (agentStatus?.endpoint !== next.endpoint) hideSecret()
+    if (agentStatus?.endpoint !== next.endpoint) {
+      setup = undefined
+      hideSecret()
+    }
     agentStatus = next
     renderConnectionStatus()
     refreshPrompt()
@@ -601,7 +684,16 @@ export function createAgentUI(opts: {
 
   $('open-agent-settings').addEventListener('click', () => openSettings($('app-more')))
   $('agent-popover-settings').addEventListener('click', () => openSettings(chip))
-  $('agent-copy-config').addEventListener('click', () => void readConfig('mcp'))
+  copySetup.addEventListener('click', () => void readConfig('setup'))
+  clientChoice.addEventListener('change', () => {
+    localStorage.setItem(clientPreference, clientChoice.value)
+    setupNext()
+    settingsMessage('')
+    renderConfig()
+  })
+  advanced.addEventListener('toggle', () => {
+    if (!advanced.open) hideSecret()
+  })
   $('agent-copy-cli').addEventListener('click', () => void readConfig('cli'))
   configReveal.addEventListener('click', () => {
     if (secret) hideSecret()
@@ -611,19 +703,15 @@ export function createAgentUI(opts: {
     hideSecret()
     settingsMessage('')
   })
-  revoke.addEventListener('click', () => {
-    const selected = agentStatus?.approvals.find(approval => approval.id === configChoice.value)
-    if (!selected || !window.confirm(`Revoke approval for “${selected.name}”? This ends its session and blocks its current configuration.`)) return
-    hideSecret()
-    runCommand({ kind: 'revoke', id: selected.id }, 'Agent approval revoked.', settingsMessage)
-  })
   $('agent-rotate-secret').addEventListener('click', () => {
     if (!window.confirm('Rotate the connection secrets? All agents will be disconnected, their approvals removed, and their old configurations blocked.')) return
+    setup = undefined
+    setupNext()
     hideSecret()
     configBusy = true
     renderConfig()
     void command({ kind: 'rotate' }).then(() => {
-      settingsMessage('Secret rotated. Copy the new config before reconnecting.')
+      settingsMessage('Secret rotated. Copy setup again before reconnecting.')
       opts.status('Agent secret rotated.')
     }, error => settingsMessage(error instanceof Error ? error.message : 'Could not rotate the secret.', true)).finally(() => {
       configBusy = false
@@ -632,6 +720,7 @@ export function createAgentUI(opts: {
   })
   askArchive.addEventListener('change', () => runCommand({ kind: 'askBeforeArchive', value: askArchive.checked }, undefined, settingsMessage))
   settings.addEventListener('close', () => {
+    setup = undefined
     hideSecret()
     $('agent-mcp-config').textContent = ''
     $('agent-cli-config').textContent = ''
@@ -665,8 +754,8 @@ export function createAgentUI(opts: {
   activity.addEventListener('close', () => {
     if (activityTrigger && !activityTrigger.hidden && activityTrigger.offsetWidth) activityTrigger.focus({ preventScroll: true })
   })
-  $('agent-allow').addEventListener('click', () => approve('manage'))
-  $('agent-allow-read').addEventListener('click', () => approve('read'))
+  approvalPermission.addEventListener('change', updateApprovalPermission)
+  $('agent-allow').addEventListener('click', approve)
   $('agent-refuse').addEventListener('click', refuse)
   $('agent-archive-refuse').addEventListener('click', refuse)
   $('agent-archive-allow').addEventListener('click', () => {

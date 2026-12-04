@@ -178,60 +178,70 @@
     <div class="actions"><button type="button" data-close="sensitive-dialog">Cancel</button><button type="submit" class="primary">Save paths</button></div>
   </form></dialog>
   <dialog id="agent-settings" class="agent-dialog" aria-labelledby="agent-settings-title">
-    <header class="agent-modal-header"><h2 id="agent-settings-title">Agents</h2><span id="agent-settings-count" class="hint"></span></header>
+    <header class="agent-modal-header"><h2 id="agent-settings-title">Connect an agent</h2></header>
     <div class="agent-modal-body">
-      <h3 class="agent-eyebrow">1 · What an approved agent may do</h3>
-      <div class="agent-box">
-        <p><strong>Read only</strong> · List and open findings.</p>
-        <p><strong>Read and manage</strong> (default) · Also take, release, resolve with a reply or link, and archive findings. Choose permission and scope on first approval.</p>
+      <div class="agent-controls">
+        <select id="agent-client" aria-label="MCP client" aria-describedby="agent-setup-next" autofocus>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+          <option value="cursor">Cursor</option>
+          <option value="other">Other MCP client</option>
+        </select>
+        <button id="agent-copy-setup" type="button" class="primary">Copy setup</button>
       </div>
-      <label class="agent-check"><input id="agent-ask-archive" type="checkbox"> Ask me before an agent archives</label>
-      <h3 class="agent-eyebrow">2 · Set up or manage an agent</h3>
-      <div id="agent-config-controls" hidden>
-        <label for="agent-config-choice">Agent configuration</label>
-        <select id="agent-config-choice"><option value="">New agent</option></select>
-        <p id="agent-config-detail" class="hint"></p>
-        <p class="hint">This endpoint runs only while Lookover is open. Use a separate configuration for each agent and treat its secret like a password.</p>
-        <h4 id="agent-mcp-heading">MCP configuration</h4>
-        <pre id="agent-mcp-config" aria-labelledby="agent-mcp-heading"></pre>
-        <h4 id="agent-cli-heading">CLI command</h4>
-        <p class="hint">Run from the Lookover checkout. Replace the session-file path with a private path you choose.</p>
-        <pre id="agent-cli-config" aria-labelledby="agent-cli-heading"></pre>
-        <div class="agent-controls">
-          <button id="agent-copy-config" type="button">Copy MCP config</button>
-          <button id="agent-copy-cli" type="button">Copy CLI command</button>
-          <button id="agent-reveal-config" type="button" aria-pressed="false">Reveal secret</button>
-          <button id="agent-revoke" type="button" class="agent-danger" hidden>Revoke approval</button>
-          <button id="agent-rotate-secret" type="button">Rotate secret…</button>
+      <p id="agent-setup-next" role="status"></p>
+      <p id="agent-config-unavailable" class="agent-box hint" hidden>The local agent endpoint is unavailable.</p>
+      <p class="hint">Agents get findings only; unmasked screenshots can show typed values.</p>
+      <details id="agent-advanced" class="agent-box">
+        <summary>Advanced</summary>
+        <div class="agent-advanced-body">
+          <label class="agent-check"><input id="agent-ask-archive" type="checkbox"> Ask me before an agent archives</label>
+          <div id="agent-config-controls" hidden>
+            <div class="agent-controls">
+              <label for="agent-config-choice">Credential</label>
+              <select id="agent-config-choice"><option value="">New agent</option></select>
+            </div>
+            <h4 id="agent-mcp-heading">Raw setup</h4>
+            <pre id="agent-mcp-config" aria-labelledby="agent-mcp-heading"></pre>
+            <h4 id="agent-cli-heading">CLI command</h4>
+            <p class="hint">Run from the Lookover checkout. Replace the session-file path with one in a private folder.</p>
+            <pre id="agent-cli-config" aria-labelledby="agent-cli-heading"></pre>
+            <div class="agent-controls">
+              <button id="agent-copy-cli" type="button">Copy CLI command</button>
+              <button id="agent-reveal-config" type="button" aria-pressed="false">Reveal secret</button>
+              <button id="agent-rotate-secret" type="button">Rotate secret…</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <p id="agent-config-unavailable" class="agent-box hint">The local agent endpoint is unavailable.</p>
-      <h3 class="agent-eyebrow">3 · Approve it when it connects</h3>
-      <p class="agent-box hint">Lookover asks for approval the first time a new agent connects. Its permission and scope are remembered after restart. Disconnect ends a session; revoke an approval here to block future connections.</p>
-      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages, cookies, browser sessions or page control. Screenshots are unmasked and can show anything visible on the page, including typed values.</p>
+      </details>
+      <section aria-labelledby="agent-list-title">
+        <h3 id="agent-list-title">Approved agents</h3>
+        <p id="agent-list-empty" class="hint">No agents approved yet.</p>
+        <ul id="agent-list"></ul>
+      </section>
       <p id="agent-settings-message" class="agent-message" role="status"></p>
     </div>
     <footer class="agent-modal-footer">
       <button id="agent-settings-activity" class="agent-link" type="button" aria-haspopup="dialog">See all agent activity</button>
-      <button id="agent-settings-close" type="button" class="primary" data-close="agent-settings">Done</button>
+      <button id="agent-settings-close" type="button" data-close="agent-settings">Done</button>
     </footer>
   </dialog>
   <dialog id="agent-approval" class="agent-dialog" aria-labelledby="agent-approval-title">
     <header class="agent-modal-header"><h2 id="agent-approval-title">An agent wants to connect</h2></header>
     <div class="agent-modal-body">
       <p id="agent-approval-name"></p>
-      <dl class="agent-box agent-facts">
-        <dt>Reported program</dt><dd id="agent-approval-program"></dd>
-        <dt>Default permission</dt><dd>Read and manage findings</dd>
-      </dl>
-      <label for="agent-approval-scope">Agent access scope</label>
-      <select id="agent-approval-scope"></select>
-      <p class="agent-privacy"><strong>Agents get findings only.</strong> They cannot access live pages or change your note. Screenshots are unmasked and can show typed values and other visible content. This approval is remembered until you revoke it.</p>
+      <label for="agent-approval-scope">Workspace or folder</label>
+      <select id="agent-approval-scope" autofocus></select>
+      <label for="agent-approval-permission">Permission</label>
+      <select id="agent-approval-permission" aria-describedby="agent-approval-detail">
+        <option value="manage">Read and manage</option>
+        <option value="read">Read only</option>
+      </select>
+      <p id="agent-approval-detail" class="hint"></p>
       <p id="agent-approval-error" class="note-error" role="alert"></p>
     </div>
     <footer class="agent-modal-footer">
       <button id="agent-refuse" type="button">Refuse</button>
-      <button id="agent-allow-read" type="button">Allow read only</button>
       <button id="agent-allow" type="button" class="primary">Allow</button>
     </footer>
   </dialog>

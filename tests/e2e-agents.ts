@@ -73,6 +73,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   const dialog = (name: string) => page().getByRole('dialog', { name, exact: true })
   const card = (id: string) => loc(`.finding[data-finding-id="${id}"]`)
   const shot = (name: string) => page().screenshot({ path: join('/tmp/lookover-agents', `${name}.png`) })
+  const setupShot = (name: string) => page().screenshot({ path: join('/tmp/lookover-agent-setup', `${name}.png`) })
   const findNote = async (note: string) => {
     await page().waitForFunction(note => window.review.load().then(({ state }) => state.findings.some(item => item.note === note)), note)
     return (await state()).findings.find(item => item.note === note)!
@@ -92,15 +93,21 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     return findNote(text)
   }
   const recent = async (id: string) => (await finding(id)).history!.at(-1)!
-  const approve = async (name: string, choice: 'Allow' | 'Allow read only' | 'Refuse', scope?: string, picture?: string) => {
+  const approve = async (name: string, choice: 'manage' | 'read' | 'refuse', scope?: string, picture?: string) => {
     const approval = dialog('An agent wants to connect')
     await approval.getByText(name, { exact: true }).first().waitFor()
     assert(!(await status()).connections.some(agent => agent.name === name), 'An approval prompt must not grant access')
     const picker = loc('#agent-approval-scope')
     assert.equal(await picker.inputValue(), `workspace:${(await state()).activeWorkspaceId}`)
     if (scope) await picker.selectOption(scope)
-    if (picture) await shot(picture)
-    await approval.getByRole('button', { name: choice, exact: true }).click()
+    const permission = loc('#agent-approval-permission')
+    assert.equal(await permission.inputValue(), 'manage')
+    if (choice === 'read') await permission.selectOption('read')
+    if (picture) {
+      await shot(picture)
+      await setupShot('04-approval')
+    }
+    await approval.getByRole('button', { name: choice === 'refuse' ? 'Refuse' : 'Allow', exact: true }).click()
     await approval.waitFor({ state: 'hidden' })
   }
 
@@ -181,17 +188,81 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   await loc('#agent-chip').waitFor({ state: 'hidden' })
   await loc('#app-more').click()
   await button('Agents').click()
-  await dialog('Agents').waitFor()
-  await loc('#agent-copy-config').waitFor()
+  await dialog('Connect an agent').waitFor()
+  const clientChoice = loc('#agent-client')
+  const nextStep = loc('#agent-setup-next')
+  const advanced = loc('#agent-advanced summary')
+  const rawSetup = loc('#agent-mcp-config')
+  const cliPreview = loc('#agent-cli-config')
+  const clipboardText = () => app().evaluate(({ clipboard }) => clipboard.readText())
+  assert.equal(await clientChoice.inputValue(), 'claude')
+  await rawSetup.waitFor({ state: 'hidden' })
   await shot('02-connect-empty')
-  await loc('#agent-copy-config').click()
-  await dialog('Agents').getByText('MCP config copied.', { exact: true }).waitFor()
-  const copiedConfig = await app().evaluate(({ clipboard }) => clipboard.readText())
-  const mcpConfig = JSON.parse(copiedConfig).mcpServers.lookover
-  const first: AgentConfig = { endpoint: mcpConfig.url, secret: mcpConfig.headers.Authorization.slice('Bearer '.length) }
-  assert(/^Bearer [a-f0-9]{64}$/.test(mcpConfig.headers.Authorization), 'Config contains a valid bearer')
-  assert(!(await loc('#agent-mcp-config').textContent())!.includes(first.secret), 'Copy leaves the secret masked')
-  console.log('PASS More Agents copies valid MCP configuration without revealing the secret')
+  await setupShot('01-connect')
+  const copiedCredentials: AgentConfig[] = []
+  for (const [index, client] of ['claude', 'claude', 'codex', 'cursor', 'other'].entries()) {
+    await clientChoice.selectOption(client)
+    const instruction = (await nextStep.textContent())!.replace(/^Copied\. /, '')
+    assert.match(instruction, /Lookover will ask you to approve it\./)
+    await button('Copy setup').click()
+    await nextStep.filter({ hasText: `Copied. ${instruction}` }).waitFor()
+    const text = await clipboardText()
+    let url: string
+    let authorization: string
+    if (client === 'claude') {
+      assert(!text.includes('\n'), 'Claude Code setup must be a single command')
+      const argv = [...text.matchAll(/"([^"]*)"|([^\s"]+)/g)].map(match => match[1] ?? match[2])
+      assert.deepEqual(argv.slice(0, 8), ['claude', 'mcp', 'add', '--transport', 'http', '--scope', 'user', 'lookover'])
+      assert.equal(argv.length, 11)
+      assert.equal(argv[9], '--header')
+      url = argv[8]
+      const prefix = 'Authorization: '
+      assert(argv[10].startsWith(prefix) && text.endsWith(`"${argv[10]}"`), 'The bearer header must be a single quoted Authorization argument')
+      authorization = argv[10].slice(prefix.length)
+    } else if (client === 'codex') {
+      assert.match(instruction, /~\/\.codex\/config\.toml/)
+      const { mcp_servers: { lookover } } = Bun.TOML.parse(text) as {
+        mcp_servers: { lookover: { url: string; http_headers: { Authorization: string }; bearer_token_env_var?: string } }
+      }
+      assert.equal(lookover.bearer_token_env_var, undefined)
+      url = lookover.url
+      authorization = lookover.http_headers.Authorization
+    } else {
+      const { mcpServers: { lookover } } = JSON.parse(text)
+      assert.equal(lookover.type, client === 'other' ? 'http' : undefined)
+      if (client === 'cursor') assert.match(instruction, /~\/\.cursor\/mcp\.json/)
+      url = lookover.url
+      authorization = lookover.headers.Authorization
+    }
+    assert.equal(url, (await status()).endpoint)
+    assert(/^Bearer [a-f0-9]{64}$/.test(authorization), 'Config contains a valid bearer')
+    const credential = { endpoint: url, secret: authorization.slice('Bearer '.length) }
+    assert(!copiedCredentials.some(access => access.secret === credential.secret), 'Copy setup always mints a new credential')
+    assert(!(await rawSetup.textContent())!.includes(credential.secret), 'Copy leaves the secret masked')
+    copiedCredentials.push(credential)
+    if (index === 0) await setupShot('02-copied')
+  }
+  const first = copiedCredentials.pop()!
+  await advanced.click()
+  await button('Rotate secret…').waitFor()
+  await rawSetup.waitFor()
+  await setupShot('03-advanced')
+  await button('Reveal secret').click()
+  await button('Hide secret').waitFor()
+  assert((await rawSetup.textContent())!.includes(first.secret), 'Reveal shows the last copied setup')
+  assert((await cliPreview.textContent())!.includes(first.secret), 'Reveal shows the CLI credential')
+  await advanced.click()
+  await rawSetup.waitFor({ state: 'hidden' })
+  await advanced.click()
+  await button('Reveal secret').waitFor()
+  assert(!(await rawSetup.textContent())!.includes(first.secret), 'Collapsing Advanced masks the secret again')
+  await button('Copy CLI command').click()
+  await dialog('Connect an agent').getByText('CLI command copied.', { exact: true }).waitFor()
+  const cliCommand = await clipboardText()
+  assert(cliCommand.includes(`LOOKOVER_URL='${first.endpoint}'`))
+  assert(cliCommand.includes(`LOOKOVER_SECRET='${first.secret}'`), 'Copied CLI command has the last setup credential')
+  assert(cliCommand.endsWith('bun run lookover list'))
+  console.log('PASS Copy setup emits fresh masked credentials in four client formats; Advanced copies CLI and reveals on demand')
   await loc('#agent-ask-archive').check()
   await page().waitForFunction(() => window.review.agentStatus().then(status => status.askBeforeArchive))
   await loc('#agent-settings-close').click()
@@ -232,9 +303,12 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     return peer
   }
   try {
-    const refusal = begin(await config(), 'Proof refused')
-    await approve('Proof refused', 'Refuse')
-    await assert.rejects(refusal.ready, { code: 403, message: /was not approved/ })
+    for (const [index, access] of copiedCredentials.entries()) {
+      const name = `Proof setup ${index + 1}`
+      const refusal = begin(access, name)
+      await approve(name, 'refuse')
+      await assert.rejects(refusal.ready, { code: 403, message: /was not approved/ })
+    }
     assert.equal((await status()).connections.length, 0)
     assert.equal((await status()).approvals.length, 0)
 
@@ -260,7 +334,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.equal(invalidUrl[0], 1)
     assert.match(invalidUrl[2], /exact.*endpoint/)
     const cliList = cli(['list', '--status', 'unsent', '--query', 'clearer copy', '--limit', '1'])
-    await approve('Proof CLI', 'Allow', undefined, '03-approve-connection')
+    await approve('Proof CLI', 'manage', undefined, '03-approve-connection')
+    console.log('PASS every copied bearer reaches first-connect approval via the real MCP endpoint')
     const cliListed = await cliResult<{ findings: AgentFinding[] }>(cliList)
     assert.deepEqual(cliListed.findings.map(item => [item.id, item.state.stage]), [[resolved.id, 'sent']])
     const afterCLIList = await recent(resolved.id)
@@ -298,7 +373,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
 
     const readAccess = await config()
     const readonly = begin(readAccess, 'Proof read only')
-    await approve('Proof read only', 'Allow read only', folderScope)
+    await approve('Proof read only', 'read', folderScope)
     await readonly.ready
     assert.deepEqual((await readonly.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
     const { value: listed } = await tool<{ findings: AgentFinding[] }>(readonly.client, 'list_findings')
@@ -318,7 +393,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
 
     const manageAccess = await config()
     const manage = begin(manageAccess, 'Proof manager')
-    await approve('Proof manager', 'Allow')
+    await approve('Proof manager', 'manage')
     await manage.ready
     assert.equal(await rejectedSession(readAccess, manage.transport.sessionId!), 404, 'A different approval cannot use a live session')
     assert.deepEqual((await manage.client.listTools()).tools.map(item => item.name).sort(), tools)
@@ -477,7 +552,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
 
     const priorAccess = await config()
     const prior = begin(priorAccess, 'Proof relaunch')
-    await approve('Proof relaunch', 'Allow read only', folderScope)
+    await approve('Proof relaunch', 'read', folderScope)
     await prior.ready
     const priorId = prior.transport.sessionId!
     assert(priorId)
@@ -514,19 +589,29 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
 
     await loc('#app-more').click()
     await button('Agents').click()
-    await loc('#agent-config-choice').selectOption(priorApproval.id)
-    assert.match((await loc('#agent-config-detail').textContent())!, /Read only.*Scoped fixtures/)
+    assert.equal(await loc('#agent-client').inputValue(), 'other', 'The last client is remembered across restarts')
+    await loc('#agent-mcp-config').waitFor({ state: 'hidden' })
+    const saved = loc(`#agent-list [data-agent-id="${priorApproval.id}"]`)
+    assert.match((await saved.textContent())!, /Connected.*Read only.*Scoped fixtures/)
     await shot('10-saved-approvals')
+    const rememberedSessionId = remembered.transport.sessionId!
+    await saved.getByRole('button', { name: 'Disconnect Proof relaunch', exact: true }).click()
+    await saved.getByText(/Approved · Read only/).waitFor()
+    assert.equal(await rejectedSession(next, rememberedSessionId), 404)
+    const reconnected = begin(next, 'Proof client name changed again')
+    await reconnected.ready
+    await saved.getByText(/Connected · Read only/).waitFor()
     page().once('dialog', confirmation => { void confirmation.accept() })
-    await loc('#agent-revoke').click()
+    await saved.getByRole('button', { name: 'Revoke Proof relaunch', exact: true }).click()
     await loc('#agent-settings-message').filter({ hasText: 'Agent approval revoked.' }).waitFor()
     assert(!(await status()).approvals.some(item => item.id === priorApproval.id))
-    assert.equal(await rejectedSession(next, remembered.transport.sessionId!), 401)
+    assert.equal(await rejectedSession(next, reconnected.transport.sessionId!), 401)
     assert.equal(await postStatus(next.endpoint, { authorization: `Bearer ${next.secret}` }, 'initialize', init), 401)
     const remaining = begin({ endpoint: next.endpoint, secret: manageAccess.secret }, 'Proof manager')
     await remaining.ready
     assert.deepEqual((await remaining.client.listTools()).tools.map(item => item.name).sort(), tools)
     console.log('PASS revoking one saved approval rejects its session and credential while other approvals still connect')
+    await loc('#agent-advanced summary').click()
     page().once('dialog', confirmation => { void confirmation.accept() })
     await loc('#agent-rotate-secret').click()
     await loc('#agent-settings-message').filter({ hasText: /Secret rotated/ }).waitFor()

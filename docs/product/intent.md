@@ -176,6 +176,12 @@ Existing intent (operator, 2026-12-04):
 
 Status: implemented. See [local agent access](../local-use.md#agent-access) and the [capability checklist](../capabilities.md#agent-access). Findings, approval identity/permission/scope and archive preference persist. Disconnecting ends a session without forgetting the approval.
 
+Setup feedback from the operator:
+
+> hmmm, isnt this too complex. can't we just have a single button to copy and paste. im not sure which is which
+
+**More → Agents** now remembers the client choice and has one **Copy setup** button. Each copy makes a fresh credential in the chosen client's format. Raw setup, the checkout CLI, and credential and archive options are under **Advanced**. First approval is where the reviewer chooses the scope and permission.
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):

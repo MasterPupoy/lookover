@@ -36,23 +36,11 @@ Choose **+ Pane**, enter a role label and a web app URL, then sign in inside tha
 
 ## Connect an agent
 
-With Lookover running, open **More → Agents**, choose **New agent**, and copy the MCP config into one local client's settings. Use a client that supports Streamable HTTP and custom headers. Client config formats vary; this is the common `mcpServers` shape:
+With Lookover running, open **More → Agents**, choose Claude Code, Codex, Cursor, or another MCP client, and click **Copy setup**. Paste where Lookover tells you to; the copied setup already contains the local URL and a separate secret for that client. Keep it private.
 
-```json
-{
-  "mcpServers": {
-    "lookover": {
-      "type": "http",
-      "url": "http://127.0.0.1:43100/mcp",
-      "headers": { "Authorization": "Bearer <LOOKOVER_SECRET>" }
-    }
-  }
-}
-```
+On first connect, check the reported client name, choose a workspace or folder and permission, then **Allow** or **Refuse**. Once approved, the same setup reconnects after restart. **Disconnect** keeps the approval; **Revoke** blocks future connections. The ◆ chip also lets you pause management. **Advanced → Rotate secret…** revokes all approvals.
 
-Replace the example URL and secret with those from the app. On first connect, check the client name and program it reports, choose a workspace or folder, then **Allow**, **Allow read only**, or **Refuse**. Once approved, the same config reconnects after restart. The ◆ chip lets you pause management or disconnect sessions without forgetting approvals. To block future connections, select the saved agent in **More → Agents** and choose **Revoke approval**. **Rotate secret** revokes all approvals.
-
-From a source checkout with `bun install` done, copy the CLI settings from the same dialog. Set the URL and secret in your shell, and optionally point `LOOKOVER_SESSION_FILE` at a file in an existing private directory to reuse the live session across commands:
+From a source checkout with `bun install` done, open **Advanced → Copy CLI command**. Set the URL and secret in your shell, and optionally point `LOOKOVER_SESSION_FILE` at a file in an existing private directory to reuse the live session across commands:
 
 ```sh
 bun run lookover list --status sent

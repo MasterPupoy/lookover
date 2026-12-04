@@ -260,18 +260,21 @@ dialog.agent-dialog h4 { font-size: 12px; margin: 8px 0 4px; }
 .agent-box p + p { margin-top: 4px; }
 .agent-check { display: inline-flex; flex-direction: row; align-items: center; margin: 0; gap: 6px; min-height: 24px; font-size: 13px; cursor: pointer; }
 .agent-check input { margin: 0; flex: none; }
-.agent-privacy { border: 1px solid #4b7066; padding: 8px 10px; background: #141d29; border-radius: 7px; }
-.agent-privacy strong { color: #8ee8bd; }
+.agent-advanced-body { padding-top: 8px; }
+#agent-advanced summary { cursor: pointer; font-weight: 600; }
+#agent-advanced label { margin: 0; }
+#agent-config-controls { margin-top: 8px; min-width: 0; }
+#agent-list-title { font-size: 13px; margin: 2px 0 6px; }
+#agent-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+#agent-list > li { justify-content: space-between; }
 .agent-dialog select { width: fit-content; max-width: 100%; min-height: 28px; padding-inline: 6px; }
 #agent-settings { width: min(640px, calc(100vw - 24px)); }
 #agent-settings pre { background: #101925; border: 1px solid #334156; padding: 7px 9px; margin: 0 0 8px; border-radius: 7px; font-size: 11px; overflow: auto; }
-#agent-settings .hint { margin-bottom: 4px; }
-#agent-approval-scope { width: 100%; }
+#agent-config-controls p.hint { margin-bottom: 4px; }
+#agent-setup-next[data-copied] { color: #8ee8bd; }
+#agent-approval-name { overflow-wrap: anywhere; }
+#agent-approval-scope, #agent-approval-permission { width: 100%; }
 #agent-approval label { margin: 0 0 -6px; font-size: 12px; }
-.agent-facts { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; align-items: baseline; }
-.agent-facts dt { color: #b2c0d4; font-size: 11px; }
-.agent-facts dd { margin: 0; }
-#agent-approval-program { font-family: ui-monospace, Menlo, monospace; }
 #agent-archive-note { white-space: pre-wrap; max-height: 12em; overflow: auto; }
 .agent-conflict, .agent-loss-message { padding: 8px 10px; border-radius: 7px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .agent-conflict { background: #3a2c12; color: #f6dfae; border: 1px solid #8f7137; margin-bottom: 9px; }
