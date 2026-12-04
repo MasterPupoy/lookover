@@ -1,4 +1,5 @@
 import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection } from './model'
+import { emptyTiling } from './tiling'
 
 export const defaultSensitivePaths = [
   '/login', '/signin', '/sign-in', '/mfa', '/2fa', '/two-factor',
@@ -148,10 +149,19 @@ export function renderMarkdown(findings: Finding[], preparedAt: string, screensh
   }).join('\n')
 }
 
+export function copyPane(source: Pane, panes: Pane[], id: string, startUrl: string): Pane {
+  let suffix = 2, label: string
+  do {
+    const ending = ` ${suffix++}`
+    label = source.label.slice(0, 120 - ending.length) + ending
+  } while (panes.some(pane => pane.label === label))
+  return { ...source, id, label, startUrl }
+}
+
 export function initialState(): AppState {
   return {
     revision: 0, panes: [], findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
     chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false },
-    layout: 'columns', focusPaneId: null
+    tiling: emptyTiling()
   }
 }

@@ -3,9 +3,10 @@ import type { ReviewAPI, ReviewEvent } from '../shared/model'
 
 const api: ReviewAPI = {
   load: () => ipcRenderer.invoke('review:load'),
-  savePanes: (panes, revision) => ipcRenderer.invoke('review:panes', panes, revision),
+  savePanes: (panes, revision, tiling) => ipcRenderer.invoke('review:panes', panes, revision, tiling),
   saveChrome: chrome => ipcRenderer.invoke('review:chrome', chrome),
-  saveLayout: (layout, focusPaneId) => ipcRenderer.invoke('review:layout', layout, focusPaneId),
+  saveTiling: (tiling, revision) => ipcRenderer.invoke('review:tiling', tiling, revision),
+  workspaceSize: (width, height) => ipcRenderer.invoke('review:workspace-size', width, height),
   associateGuest: (paneId, guestId) => ipcRenderer.invoke('review:associate', paneId, guestId),
   openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),

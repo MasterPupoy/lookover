@@ -33,15 +33,19 @@ body.mac .app-header { padding-left: 80px; }
 .popup-menu button { text-align: left; }
 #toggle-keyboard-shortcuts { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 #keyboard-shortcut-state { color: #b2c0d4; }
+#app-menu { width: 260px; }
 .menu-context { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; font-size: 12px; padding: 5px; margin: 0; color: #b8cde9; }
 .menu-forward, .menu-small-navigation { display: none; }
 main { display: flex; flex: 1; min-height: 0; min-width: 0; gap: 6px; padding: 6px; }
-#workspace { position: relative; flex: 1; display: flex; align-items: stretch; min-width: 0; overflow: auto; }
+#workspace { position: relative; flex: 1; display: grid; place-items: center; min-width: 0; overflow: clip; }
 #empty { margin: auto; text-align: center; }
-.pane { container-type: inline-size; min-height: 240px; min-width: 242px; flex: 1 0 242px; display: flex; flex-direction: column; background: #1b2533; border: 1px solid #3b4a60; border-radius: 8px; overflow: hidden; }
-/* Offscreen, never display:none: keep the same live guest and viewport. */
-.pane.minimized { position: fixed; left: -100000px; top: 0; flex: none !important; pointer-events: none; }
+.pane { position: absolute; container-type: inline-size; display: flex; flex-direction: column; background: #1b2533; border: 1px solid #3b4a60; border-radius: 8px; overflow: hidden; }
+.pane.current { outline: 2px solid var(--role-colour); outline-offset: -2px; z-index: 1; }
+/* Park by position only; keep the last guest viewport and the same live element. */
+.pane.minimized { position: fixed; left: -100000px !important; top: 0 !important; pointer-events: none; }
 .pane-toolbar { display: flex; flex: 0 0 36px; align-items: center; gap: 3px; padding: 4px; min-width: 0; }
+.pane-toolbar .pane-label, .pane-toolbar > .role-dot { cursor: grab; touch-action: none; user-select: none; }
+.pane-toolbar:has(.page-url:focus) .pane-context { display: none; }
 .role-dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--role-colour, #8493a8); }
 .pane-label { font-size: 12px; flex: 0 1 auto; max-width: 100px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-context { flex: 0 2 110px; min-width: 0; margin: 0; font-size: 11px; color: #b2c0d4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -51,11 +55,30 @@ main { display: flex; flex: 1; min-height: 0; min-width: 0; gap: 6px; padding: 6
 .pane-toolbar select { flex: 0 0 52px; width: 52px; height: 26px; padding: 0 2px; font-size: 12px; }
 .pane-toolbar .pick { background: #235dc6; border-color: #5689eb; }
 body.toolbars-hidden .pane-toolbar { display: none; }
-webview { display: flex; flex: 1; min-height: 0; width: 100%; background: white; border-top: 2px solid var(--role-colour); }
-.pane-gap { flex: 0 0 6px; width: 6px; cursor: col-resize; touch-action: none; border-radius: 4px; }
+.pane-page { display: flex; justify-content: safe center; flex: 1; min-height: 0; overflow: auto; }
+webview { display: flex; flex: 0 0 var(--viewport-width, 100%); min-height: 0; width: var(--viewport-width, 100%); background: white; border-top: 2px solid var(--role-colour); }
+#tile-chrome { position: absolute; inset: 0; pointer-events: none; }
+.pane-gap { position: absolute; z-index: 2; cursor: col-resize; touch-action: none; border-radius: 4px; pointer-events: auto; }
+.pane-gap[aria-orientation=horizontal] { cursor: row-resize; }
 .pane-gap:hover, .pane-gap:focus-visible { background: #526079; }
-body.resizing { cursor: col-resize; user-select: none; }
-body.resizing::after { content: ''; position: fixed; inset: 0; z-index: 20; cursor: col-resize; }
+.pane-gap[aria-disabled=true] { cursor: default; }
+body.resizing, body.dragging-pane { user-select: none; }
+body.resizing::after, body.dragging-pane::after { content: ''; position: fixed; inset: 0; z-index: 20; cursor: inherit; }
+body.dragging-pane { cursor: grabbing; }
+#drop-zones { position: absolute; z-index: 4; pointer-events: none; display: grid; grid-template: minmax(0, 1fr) minmax(0, 5fr) minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 5fr) minmax(0, 1fr); grid-template-areas: 'left above right' 'left swap right' 'left below right'; gap: 6px; padding: 6px; }
+#drop-zones span { display: grid; place-items: center; padding: 4px; text-align: center; background: #17213162; border: 1px dashed #e8edf4; border-radius: 8px; color: white; font-weight: 600; text-shadow: 0 1px 4px #000; }
+#drop-zones span.active { background: #4c8de599; border: 2px dashed #e8edf4; }
+#split-preview { position: absolute; z-index: 4; pointer-events: none; border: 2px dashed #e8edf4; border-radius: 8px; background: #4c8de522; }
+#restore-layout { position: absolute; bottom: 48px; right: 36px; width: 134px; height: 104px; z-index: 2; padding: 6px; display: flex; align-items: start; background: #1b2533; box-shadow: 0 5px 18px #0006; color: #b2c0d4; font-size: 11px; }
+#restore-layout span { position: absolute; border-radius: 3px; background: #344966; }
+#restore-layout span.current { background: var(--role-colour); }
+#split-error { position: absolute; z-index: 5; max-width: 302px; padding: 8px 10px; border: 1px solid #8a3a2a; border-radius: 7px; background: #3a1a14; color: #ffcbbd; box-shadow: 0 5px 18px #0006; font-size: 12px; line-height: 1.45; pointer-events: none; }
+#tile-choice { width: min(300px, 90vw); padding: 16px; }
+#tile-choice.split-choice { position: fixed; inset: auto; margin: 0; box-shadow: 0 8px 22px #0008; }
+#tile-choice.split-choice::backdrop { background: #0003; }
+#tile-choice h2 { font-size: 16px; margin-bottom: 12px; }
+#tile-options { display: grid; gap: 5px; }
+#tile-options button { text-align: left; white-space: normal; min-height: 30px; }
 input, textarea, select { background: #101925; color: #e8edf4; border: 1px solid #5c6e88; border-radius: 5px; padding: 8px; min-width: 0; }
 #findings-sidebar, #findings-collapsed { flex: 0 0 300px; min-width: 0; display: flex; flex-direction: column; background: #141d29; border: 1px solid #334156; border-radius: 8px; overflow: hidden; }
 .queue-heading { display: flex; align-items: center; gap: 6px; padding: 7px 9px; }
@@ -112,20 +135,16 @@ textarea { resize: vertical; width: 100%; }
 .inline-note .actions button { padding: 3px 6px; font-size: 11px; }
 #inline-note-error { font-size: 12px; color: #ffbcac; margin: 0; }
 body.zen main { padding: 0; }
-body.zen .pane:not(.minimized) { position: relative; border-radius: 0; }
+body.zen .pane:not(.minimized) { border-radius: 0; }
 body.zen .pane-toolbar.zen-pill { position: absolute; z-index: 1; display: flex; top: 8px; right: 8px; padding: 3px 6px; border: 1px solid var(--role-colour); border-radius: 20px; background: #1b2533; max-width: calc(100% - 16px); }
 body.zen .pane-toolbar .pane-context, body.zen .pane-toolbar .nav-icon, body.zen .pane-toolbar .page-url, body.zen .pane-toolbar select { display: none; }
 body.zen .menu-forward, body.zen .menu-small-navigation { display: block; }
 body.zen #findings-sidebar { position: fixed; z-index: 3; width: 300px; top: 8px; bottom: 54px; right: 8px; box-shadow: 0 5px 18px #0006; }
 #zen-findings { position: fixed; z-index: 3; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 5px; background: #1b2533; border: 1px solid #526079; border-radius: 8px; }
 #zen-status { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; color: #ffbcac; }
-#layout-preset { height: 26px; font-size: 12px; padding: 0 4px; }
 #focus-strip { display: flex; flex: none; overflow: auto; gap: 4px; padding: 5px 8px; background: #101720; }
 body.zen #focus-strip { position: fixed; z-index: 3; bottom: 8px; left: 8px; max-width: calc(100% - 380px); border: 1px solid #334156; border-radius: 8px; }
 .pane-chip[aria-current=true] { background: #374b65; }
-body[data-layout=grid] #workspace { display: grid; grid-auto-rows: minmax(240px, 1fr); gap: 6px; }
-body[data-layout=grid] #workspace:has(.pane:not(.minimized) ~ .pane:not(.minimized)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-body[data-layout=grid] .pane:not(.minimized) { min-width: 0; }
 @container (max-width: 520px) {
   .pane-context, .pane-forward { display: none; }
   .menu-forward { display: block; }

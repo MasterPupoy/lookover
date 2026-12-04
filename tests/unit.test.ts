@@ -150,26 +150,16 @@ test('keyboard shortcuts default off in legacy profiles and persist when enabled
   expect(() => chromeSchema.parse({ keyboardShortcuts: 'true' })).toThrow()
 })
 
-describe('layout state', () => {
-  test('defaults old profiles to Columns with no selected pane', () => {
-    const { layout, focusPaneId, ...legacy } = initialState()
-    expect(layout).toBe('columns')
-    expect(focusPaneId).toBeNull()
-    expect(stateSchema.parse(legacy)).toEqual(initialState())
-  })
-
-  test('round-trips named presets and rejects unknown names', () => {
-    for (const layout of ['columns', 'grid', 'focus'] as const) {
-      const state = { ...initialState(), layout, focusPaneId: 'reviewer' }
-      expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
-    }
-    expect(() => stateSchema.parse({ ...initialState(), layout: 'custom' })).toThrow()
-    expect(() => stateSchema.parse({ ...initialState(), focusPaneId: '../pane' })).toThrow()
-  })
+test('defaults legacy profiles without panes to an empty split tree and rejects corrupt layout fields', () => {
+  const { tiling, ...legacy } = initialState()
+  expect(tiling).toEqual({ root: null, current: null, maximised: null })
+  expect(stateSchema.parse(legacy)).toEqual(initialState())
+  expect(() => stateSchema.parse({ ...legacy, layout: 'custom' })).toThrow()
+  expect(() => stateSchema.parse({ ...legacy, focusPaneId: '../pane' })).toThrow()
 })
 
 describe('slice two export and migration', () => {
-  const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: 'current context', colour: roleColours[0] }
+  const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: 'current context', colour: roleColours[0] }
   const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp: finding.timestamp }
 
   test('migrates legacy panes and findings including sent time', () => {
@@ -180,7 +170,7 @@ describe('slice two export and migration', () => {
       findings: [{ ...oldFinding, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606', screenshot: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606.png', exportedAt }],
       sensitivePaths: [], lastExport: null
     })
-    expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: '', colour: roleColours[0] })
+    expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: '', colour: roleColours[0] })
     expect(state.findings[0]).toMatchObject({ kind: 'element', exportedAt, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
     expect(state.findings[0].archivedAt).toBeUndefined()
     expect(state.chrome).toEqual(initialState().chrome)

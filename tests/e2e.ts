@@ -1,11 +1,12 @@
 import { _electron, type ElectronApplication, type Page } from 'playwright'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Finding } from '../src/shared/model'
+import { tileIds } from '../src/shared/tiling'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const server = createServer((request, response) => {
@@ -104,10 +105,47 @@ async function annotate(index: number, selector: string, note: string): Promise<
   await page.locator('#inline-note').waitFor({ state: 'hidden' })
 }
 
-async function paneMenu(index: number, action: 'Edit' | 'Hide' | 'Remove'): Promise<void> {
+async function paneMenu(index: number, action: string): Promise<void> {
   const pane = page.locator('.pane').nth(index)
   await pane.locator('.pane-menu-toggle').click()
   await pane.getByRole('button', { name: action, exact: true }).click()
+}
+
+async function layoutMenu(action: string): Promise<void> {
+  await page.locator('#layout-menu-toggle').click()
+  await page.locator('#layout-menu').getByRole('button', { name: action, exact: true }).click()
+}
+
+const stateNow = () => page.evaluate(async () => (await window.review.load()).state)
+const onScreen = () => page.locator('.pane:not(.minimized)')
+
+async function tilingScreenshot(name: string): Promise<void> {
+  await page.screenshot({ path: join('/tmp/lookover-tiling', `${name}.png`), mask: [page.locator('#export-path')], maskColor: '#141d29' })
+}
+
+async function dragPane(source: number, target: number, x: number, y: number, screenshot?: string): Promise<void> {
+  const handle = await page.locator('.pane').nth(source).locator('.pane-label').boundingBox()
+  const tile = await page.locator('.pane').nth(target).boundingBox()
+  assert(handle && tile)
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(tile.x + tile.width * x, tile.y + tile.height * y, { steps: 6 })
+  try {
+    await page.locator('#drop-zones').waitFor({ state: 'visible', timeout: 2000 })
+  } catch (error) {
+    const dragging = await page.locator('body').evaluate(body => body.classList.contains('dragging-pane'))
+    throw new Error(`No drop zones dragging pane ${source} onto pane ${target}; shell drag active: ${dragging}.`, { cause: error })
+  }
+  if (screenshot) await tilingScreenshot(screenshot)
+  await page.mouse.up()
+  await page.locator('#drop-zones').waitFor({ state: 'hidden' })
+}
+
+async function splitWith(index: number, direction: 'right' | 'below', parked: string, screenshot?: string): Promise<void> {
+  await paneMenu(index, `Split ${direction}`)
+  if (screenshot) await tilingScreenshot(screenshot)
+  await page.locator('#tile-choice').getByRole('button', { name: `${parked} · parked`, exact: true }).click()
+  await page.getByRole('button', { name: `Focus ${parked}`, exact: true }).waitFor()
 }
 
 async function guestAreaRatio(): Promise<number> {
@@ -217,11 +255,11 @@ try {
   const failedWrites = await page.evaluate(async () => {
     const before = (await window.review.load()).state
     const operations = [
-      () => window.review.savePanes([...before.panes, { id: 'failed-pane', label: 'Failed pane', startUrl: before.panes[0].startUrl, session: 'failed-pane', hidden: false, width: 'fill', context: '', colour: before.panes[0].colour }], before.revision),
+      () => window.review.savePanes([...before.panes, { id: 'failed-pane', label: 'Failed pane', startUrl: before.panes[0].startUrl, session: 'failed-pane', width: 'fill', context: '', colour: before.panes[0].colour }], before.revision),
       () => window.review.saveSensitivePaths([...before.sensitivePaths, '/injected-sensitive']),
       () => window.review.editFinding(before.findings[0].id, 'Injected failed note'),
       () => window.review.deleteFinding(before.findings[0].id),
-      () => window.review.saveLayout('grid', null),
+      () => window.review.saveTiling(before.tiling, before.revision),
       () => window.review.exportBatch()
     ]
     const rejected: boolean[] = []
@@ -426,21 +464,17 @@ try {
   const focusedWidth = (await viewerUrlInput.boundingBox())!.width
   assert(focusedWidth > unfocusedWidth, `Focused URL width ${focusedWidth} must exceed ${unfocusedWidth}`)
   assert.equal(await guestValue(viewerId, 'window.innerWidth'), 390)
-  const leftBefore = await page.locator('webview').nth(0).evaluate(element => Math.round(element.getBoundingClientRect().width))
+  const leftBefore = (await page.locator('.pane').first().boundingBox())!.width
   const gap = await page.locator('.pane-gap').first().boundingBox()
   assert(gap)
   await page.mouse.move(gap.x + gap.width / 2, gap.y + gap.height / 2)
   await page.mouse.down()
   await page.mouse.move(gap.x + gap.width / 2 + 24, gap.y + gap.height / 2, { steps: 3 })
   await page.mouse.up()
-  await page.waitForFunction(async () => {
-    const panes = (await window.review.load()).state.panes
-    return panes[1].width === 366
-  })
-  assert.equal((await page.evaluate(async () => (await window.review.load()).state)).panes[0].width, leftBefore + 24)
-  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 366)
-  await page.locator('.pane').nth(1).getByLabel('Viewport width').selectOption('390')
-  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  await page.waitForFunction(width => document.querySelector('.pane')!.getBoundingClientRect().width === width, leftBefore + 24)
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.tiling.root && 'ratio' in state.tiling.root && state.tiling.root.ratio > .5))
+  assert.deepEqual((await stateNow()).panes.map(pane => pane.width), ['fill', 390])
+  assert.equal(await guestValue(viewerId, 'window.innerWidth'), 390)
   await guestValue(viewerId, 'window.markerForHide = "still-here"; window.scrollTo(0, 400)')
   const viewerUrl = await guestValue(viewerId, 'location.href')
   const viewerScroll = await guestValue(viewerId, 'window.scrollY')
@@ -451,7 +485,7 @@ try {
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes[1].colour === '#7fdcaa' && state.panes[1].context === 'Viewer role context, edited'))
   assert.equal((await guestIds())[1], viewerId)
   assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
-  await paneMenu(1, 'Hide')
+  await paneMenu(1, 'Park')
   await page.getByRole('button', { name: 'Restore Viewer' }).click()
   assert.equal((await guestIds())[1], viewerId)
   assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
@@ -513,13 +547,13 @@ try {
   }, { id: linked[1].id })
   assert(rejected)
 
-  await paneMenu(1, 'Hide')
+  await paneMenu(1, 'Park')
   await page.getByRole('button', { name: 'Hide findings' }).click()
   await application!.close(); application = undefined
   await launch()
   const restored = (await page.evaluate(async () => (await window.review.load()).state))
   assert.equal(restored.panes[0].context, context)
-  assert.equal(restored.panes[1].hidden, true)
+  assert(!tileIds(restored.tiling.root).includes(restored.panes[1].id))
   assert.equal(restored.panes[1].width, 390)
   assert.equal(restored.chrome.sidebarHidden, true)
   assert(restored.findings.some(item => item.id === general.id && item.kind === 'general'))
@@ -669,6 +703,8 @@ try {
   // Inline notes stay adjacent to the selected element in the clipped, live guest.
   await page.locator('#filter-archive').selectOption('active')
   await setKeyboardShortcuts(false)
+  await layoutMenu('Grid')
+  await page.waitForFunction(() => document.querySelectorAll('.pane:not(.minimized)').length === 4)
   for (const index of [2, 3]) await page.locator('.pane').nth(index).getByLabel('Viewport width').selectOption('fill')
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes.slice(2).every(pane => pane.width === 'fill')))
   const proofPane = page.locator('.pane').nth(0)
@@ -687,17 +723,17 @@ try {
   const assertInlineAdjacent = async (selector: string): Promise<void> => {
     await page.waitForFunction(async selector => {
       const webview = document.querySelector('webview') as Electron.WebviewTag
-      const workspace = document.getElementById('workspace')!
+      const container = webview.parentElement!
       const pane = webview.getBoundingClientRect()
-      const clip = workspace.getBoundingClientRect()
+      const clip = container.getBoundingClientRect()
       const note = document.getElementById('inline-note')!.getBoundingClientRect()
       const target = await webview.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
       const x = pane.left + webview.clientLeft
       const y = pane.top + webview.clientTop
       const left = Math.max(clip.left, x)
       const top = Math.max(clip.top, y)
-      const right = Math.min(clip.left + workspace.clientWidth, x + webview.clientWidth)
-      const bottom = Math.min(clip.top + workspace.clientHeight, y + webview.clientHeight)
+      const right = Math.min(clip.left + container.clientWidth, x + webview.clientWidth)
+      const bottom = Math.min(clip.top + container.clientHeight, y + webview.clientHeight)
       const dx = Math.max(note.left - (x + target.right), x + target.left - note.right)
       const dy = Math.max(note.top - (y + target.bottom), y + target.top - note.bottom)
       return note.width > 0 && note.height > 0 &&
@@ -723,13 +759,30 @@ try {
   assert.equal(await inline.getAttribute('data-finding-id'), regularFinding)
   await assertInlineAdjacent('#action')
   await fixtureScreenshot('inline-note-390')
-  assert.equal(await page.locator('#workspace').evaluate(workspace => { workspace.scrollLeft = 32; return workspace.scrollLeft }), 32)
+  await proofPane.getByLabel('Viewport width').selectOption('768')
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('innerWidth === 768'))
+  const panePage = proofPane.locator('.pane-page')
+  assert.equal(await panePage.evaluate(box => { box.scrollLeft = 32; return box.scrollLeft }), 32)
   await assertInlineAdjacent('#action')
   await guestValue(proofIds[0], 'scrollTo(0, 60)')
   assert.equal(await guestValue(proofIds[0], 'scrollY'), 60)
   await assertInlineAdjacent('#action')
   await guestValue(proofIds[0], 'scrollTo(0, 0)')
-  await page.locator('#workspace').evaluate(workspace => { workspace.scrollLeft = 0 })
+  await panePage.evaluate(box => { box.scrollLeft = 0 })
+  await proofPane.getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('innerWidth === 390'))
+  for (const index of [3, 2]) {
+    const parked = (await stateNow()).panes[index].label
+    await paneMenu(index, 'Park')
+    await page.getByRole('button', { name: `Restore ${parked}`, exact: true }).waitFor()
+  }
+  await splitWith(0, 'below', 'Viewer 3')
+  assert.deepEqual(await guestIds(), proofIds)
+  assert.equal(await inline.getAttribute('data-finding-id'), regularFinding)
+  await assertInlineAdjacent('#action')
+  await page.getByRole('button', { name: 'Restore Viewer 2', exact: true }).click()
+  await page.getByRole('button', { name: 'Focus Viewer 2', exact: true }).waitFor()
+  console.log('PASS inline note stays adjacent through a live tile split')
   assert.equal(await page.locator('#inline-note-text').inputValue(), 'Inline shortcut proof')
   await page.locator('#inline-note-text').focus()
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Enter`)
@@ -782,69 +835,157 @@ try {
   const chromeAfterZen = (await page.evaluate(async () => (await window.review.load()).state)).chrome
   assert.deepEqual({ ...chromeAfterZen, zen: false }, { ...chromeBeforeZen, zen: false })
 
-  // Layout changes retain original webContents and document state, including parked guests.
+  console.log('PASS inline note adjacency at Fill and 390px after live reflow and scrolling; zen controls and guest Escape')
+
+  await mkdir('/tmp/lookover-tiling', { recursive: true })
   const layoutIds = await guestIds()
   await waitRole(layoutIds[0], 'admin')
   for (const id of layoutIds.slice(1)) await waitRole(id, 'viewer')
   for (const [index, id] of layoutIds.entries()) await guestValue(id, `window.layoutMarker = ${JSON.stringify(`original-${index}`)}`)
-  const widthsBeforeLayouts = (await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.width)
   const assertLiveGuests = async (): Promise<void> => {
     assert.deepEqual(await guestIds(), layoutIds)
     for (const [index, id] of layoutIds.entries()) assert.equal(await guestValue(id, 'window.layoutMarker'), `original-${index}`)
   }
-  await page.locator('#layout-preset').selectOption('grid')
-  await page.waitForFunction(() => document.body.dataset.layout === 'grid')
-  await page.waitForFunction(() => {
-    const rects = [...document.querySelectorAll('webview')].map(element => element.getBoundingClientRect())
-    return rects.length >= 4 && rects.every(rect => rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight) && rects[0].top === rects[1].top && rects[2].top > rects[0].top
-  })
+  const bounds = async (index: number) => (await page.locator('.pane').nth(index).boundingBox())!
+  const IDs = (await stateNow()).panes.map(pane => pane.id)
+  await layoutMenu('Grid')
+  await page.waitForFunction(() => document.querySelectorAll('.pane:not(.minimized)').length === 4)
+  assert.equal((await bounds(0)).y, (await bounds(1)).y)
+  assert((await bounds(2)).y > (await bounds(0)).y)
+  const viewerBox = (await page.locator('webview').nth(1).boundingBox())!
+  assert.equal(viewerBox.width, 390)
+  assert(viewerBox.x > (await bounds(1)).x + 5, 'The 390px guest has gutters in its wider tile')
+  await tilingScreenshot('01-page-mode')
+  await layoutMenu('Columns')
+  await page.getByRole('button', { name: 'Restore Viewer 2', exact: true }).waitFor()
+  assert.equal(await onScreen().count(), 3)
+  await layoutMenu('Grid')
+  await page.getByRole('button', { name: 'Focus Viewer 2', exact: true }).waitFor()
+  assert.equal(await onScreen().count(), 4)
+  await layoutMenu('Focus')
+  await page.locator('#restore-layout').waitFor()
+  assert.equal(await onScreen().count(), 1)
+  await layoutMenu('Grid')
+  await page.locator('#restore-layout').waitFor({ state: 'hidden' })
   await assertLiveGuests()
-  await fixtureScreenshot('grid')
-  await page.locator('#layout-preset').selectOption('focus')
-  await page.waitForFunction(() => document.body.dataset.layout === 'focus')
-  await page.getByRole('button', { name: 'Focus Viewer', exact: true }).click()
-  const focusedId = (await page.evaluate(async () => (await window.review.load()).state)).panes[1].id
-  await page.waitForFunction(id => window.review.load().then(({ state }) => state.layout === 'focus' && state.focusPaneId === id), focusedId)
-  await page.waitForFunction(() => {
-    const rect = document.querySelectorAll('webview')[1].getBoundingClientRect()
-    return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
-  })
-  await assertLiveGuests()
+
+  for (const index of [3, 2, 1]) {
+    const label = (await stateNow()).panes[index].label
+    await paneMenu(index, 'Park')
+    await page.getByRole('button', { name: `Restore ${label}`, exact: true }).waitFor()
+  }
+  await splitWith(0, 'right', 'Viewer', '02-split-prompt')
+  assert((await bounds(1)).x > (await bounds(0)).x)
+  await splitWith(0, 'below', 'Viewer 3')
+  assert((await bounds(2)).y > (await bounds(0)).y)
+  await paneMenu(0, 'Split below')
+  await page.locator('#split-error').getByText('Can’t split Admin.', { exact: true }).waitFor()
+  assert(!(await page.locator('#tile-choice').isVisible()))
+  assert.equal(await onScreen().count(), 3)
+  await tilingScreenshot('05-refused-split')
+  await paneMenu(0, 'Move down')
+  await page.waitForFunction(() => document.querySelectorAll('.pane')[0].getBoundingClientRect().top > document.querySelectorAll('.pane')[2].getBoundingClientRect().top)
+  const topHeight = (await bounds(2)).height
+  await page.getByRole('separator', { name: 'Resize tiles vertically' }).press('ArrowDown')
+  await page.waitForFunction(height => document.querySelectorAll('.pane')[2].getBoundingClientRect().height === height, topHeight + 10)
+  await layoutMenu('Equal sizes')
+  await page.waitForFunction(height => document.querySelectorAll('.pane')[2].getBoundingClientRect().height === height, topHeight)
+  await paneMenu(0, 'Maximise / restore')
+  await page.locator('#restore-layout').waitFor()
+  assert.equal(await onScreen().count(), 1)
   assert(await page.locator('webview').evaluateAll(views => views.every((view, index) => {
-    const bounds = view.getBoundingClientRect()
-    return bounds.width > 0 && bounds.height > 0 && (index === 1 ? bounds.left >= 0 : bounds.right < 0)
-  })), 'Only the focused guest is on-screen; all parked guests retain their boxes')
-  await fixtureScreenshot('focus')
-  await page.locator('#layout-preset').selectOption('columns')
-  await page.waitForFunction(() => document.body.dataset.layout === 'columns')
-  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.width), widthsBeforeLayouts)
+    const box = view.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && (index === 0 ? box.left >= 0 : box.right < 0)
+  })), 'Parked guests keep positive dimensions offscreen')
+  await tilingScreenshot('04-maximised')
+  await page.locator('#restore-layout').click()
+  await page.locator('#restore-layout').waitFor({ state: 'hidden' })
+  assert.equal(await onScreen().count(), 3)
+  await layoutMenu('Go to pane…')
+  await page.locator('#tile-choice').getByRole('button', { name: 'Viewer 2 · parked', exact: true }).click()
+  await page.getByRole('button', { name: 'Focus Viewer 2', exact: true }).waitFor()
+  await paneMenu(3, 'Park')
+  await page.getByRole('button', { name: 'Restore Viewer 2', exact: true }).waitFor()
   await assertLiveGuests()
-  await page.locator('#layout-preset').selectOption('focus')
-  await page.waitForFunction(id => window.review.load().then(({ state }) => state.layout === 'focus' && state.focusPaneId === id), focusedId)
+  console.log('PASS mouse split, move, resize, maximise and restore, minimum refusal, and parking keep live guests')
+
+  const priorViewer = await bounds(1)
+  const priorTop = await bounds(2)
+  await dragPane(1, 2, .5, .5, '06-mouse-drop-zones')
+  await page.waitForFunction(x => document.querySelectorAll('.pane')[1].getBoundingClientRect().x === x, priorTop.x)
+  assert.deepEqual(await bounds(2), priorViewer)
+  await dragPane(2, 1, .95, .5)
+  await page.waitForFunction(() => {
+    const [admin, viewer, linked] = [...document.querySelectorAll('.pane')].map(pane => pane.getBoundingClientRect())
+    return viewer.y === linked.y && linked.x > viewer.x && admin.y > viewer.y
+  })
+  await assertLiveGuests()
+  console.log('PASS toolbar drag swaps at the middle and splits at the edge without replacing guests')
+
+  await paneMenu(0, 'Maximise / restore')
+  await page.locator('#restore-layout').waitFor()
   await page.locator('#app-more').click()
   await page.locator('#toggle-zen').click()
-  await page.waitForFunction(() => window.review.load().then(({ state }) => state.chrome.zen && state.layout === 'focus'))
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.chrome.zen))
+  const custom = await stateNow()
+  assert.equal(custom.tiling.maximised, IDs[0])
+  assert(!tileIds(custom.tiling.root).includes(IDs[3]))
   await application!.close(); application = undefined
   await launch()
-  const restoredLayout = (await page.evaluate(async () => (await window.review.load()).state))
-  assert.equal(restoredLayout.layout, 'focus')
-  assert.equal(restoredLayout.focusPaneId, focusedId)
-  assert.equal(restoredLayout.chrome.zen, true)
-  assert.equal(restoredLayout.chrome.keyboardShortcuts, true)
-  assert(await page.locator('body').evaluate(element => element.classList.contains('zen') && element.dataset.layout === 'focus'))
+  assert.deepEqual((await stateNow()).tiling, custom.tiling)
+  assert.deepEqual((await stateNow()).chrome, custom.chrome)
+  assert.equal(await onScreen().count(), 1)
   assert(await page.locator('#focus-strip').isVisible())
-  await page.locator('#exit-zen').click()
-  await page.waitForFunction(() => !document.body.classList.contains('zen'))
-  await page.locator('#layout-preset').selectOption('columns')
-  await page.waitForFunction(() => document.body.dataset.layout === 'columns')
-  console.log('PASS inline note adjacency at Fill and 390px after live reflow and scrolling; zen controls, live layouts and relaunch persistence')
+  await page.locator('#restore-layout').click()
+  await page.locator('#restore-layout').waitFor({ state: 'hidden' })
+  assert.equal(await onScreen().count(), 3)
+  assert((await bounds(0)).y > (await bounds(1)).y && (await bounds(2)).x > (await bounds(1)).x)
+  console.log('PASS tiling presets and a custom tree survive relaunch')
+
+  const { tiling: _, ...oldState } = await stateNow()
+  await application!.close(); application = undefined
+  const oldPanes = oldState.panes.map((pane, index) => ({ ...pane, hidden: index === 2 }))
+  await writeFile(join(userData, 'state.json'), JSON.stringify({
+    ...oldState, panes: oldPanes, layout: 'focus', focusPaneId: IDs[1], chrome: { ...oldState.chrome, zen: false }
+  }))
+  await launch()
+  const migrated = await stateNow()
+  assert.deepEqual(migrated.panes, oldState.panes)
+  assert.deepEqual(migrated.findings, oldState.findings)
+  assert.deepEqual(tileIds(migrated.tiling.root), [IDs[0], IDs[1], IDs[3]])
+  assert.equal(migrated.tiling.current, IDs[1])
+  assert.equal(migrated.tiling.maximised, IDs[1])
+  assert(await page.getByRole('button', { name: 'Restore Viewer 3', exact: true }).isVisible())
+  await waitRole((await guestIds())[1], 'viewer')
+  const migratedFile = JSON.parse(await readFile(join(userData, 'state.json'), 'utf8'))
+  assert.deepEqual(migratedFile.tiling, migrated.tiling)
+  assert(!('layout' in migratedFile) && !('hidden' in migratedFile.panes[2]))
+  console.log('PASS legacy pane order, parking, widths, focus, findings and login migrate to a stored split tree')
+
+  await paneMenu(1, 'Split right')
+  await page.locator('#tile-choice').getByRole('button', { name: 'Copy of Viewer · shares session', exact: true }).click()
+  await page.getByRole('button', { name: 'Focus Viewer 4', exact: true }).waitFor()
+  const copiedPane = (await stateNow()).panes[2]
+  assert.equal(copiedPane.session, migrated.panes[1].session)
+  assert.equal(copiedPane.width, migrated.panes[1].width)
+  await waitRole((await guestIds()).at(-1)!, 'viewer')
+  await paneMenu(1, 'Split below')
+  await page.locator('#tile-choice').getByRole('button', { name: 'New pane · own session', exact: true }).click()
+  await page.locator('#pane-label').fill('Independent')
+  await page.locator('#pane-url').fill(base)
+  await page.getByRole('button', { name: 'Save pane', exact: true }).click()
+  await page.getByRole('button', { name: 'Focus Independent', exact: true }).waitFor()
+  const independent = (await stateNow()).panes.find(pane => pane.label === 'Independent')!
+  assert.notEqual(independent.session, copiedPane.session)
+  await waitRole((await guestIds()).at(-1)!, 'anonymous')
+  console.log('PASS split chooser can copy a shared login or create an independent pane')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]
     const panes = [...state.panes]
     while (panes.length < 16) {
       const id = `cap-${panes.length}`
-      panes.push({ ...template, id, session: id, label: id, hidden: true })
+      panes.push({ ...template, id, session: id, label: id })
     }
     await window.review.savePanes(panes, state.revision)
     try { await window.review.openLink(template.id, template.startUrl, 'pane'); return false } catch { return true }

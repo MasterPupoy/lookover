@@ -1,6 +1,7 @@
 import './style.css'
-import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
-import { findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
+import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
+import { copyPane, findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
+import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
 import { placeInlineNote } from './inline-note'
 
 declare global { interface Window { review: ReviewAPI } }
@@ -17,6 +18,7 @@ let sending = false
 const selected = new Set<string>()
 interface PaneView {
   element: HTMLElement
+  page: HTMLElement
   webview: Electron.WebviewTag
   label: HTMLElement
   context: HTMLElement
@@ -26,11 +28,13 @@ interface PaneView {
   url: HTMLInputElement
   width: HTMLSelectElement
   pick: HTMLButtonElement
-  hiddenWidth: number
-  hiddenHeight: number
+  lastBox: Box
 }
 const views = new Map<string, PaneView>()
-let resize: { leftId: string; rightId: string; left: number; right: number } | null = null
+let splitRequest: { id: string; direction: Direction } | undefined
+let splitErrorTimer: ReturnType<typeof setTimeout>
+const workspace = $('workspace')
+const directions = [['left', 'Left'], ['below', 'Down'], ['above', 'Up'], ['right', 'Right']] as const
 document.body.classList.toggle('mac', /Mac/i.test(navigator.platform))
 const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
 for (const [index, colour] of roleColours.entries()) {
@@ -87,7 +91,8 @@ function updatePane(id: string, patch: Partial<Pane>): void {
     applyState(await api.savePanes(state.panes.map(pane => pane.id === id ? { ...pane, ...patch } : pane), state.revision))
   })
 }
-function openPane(pane?: Pane): void {
+function openPane(pane?: Pane, split?: typeof splitRequest): void {
+  splitRequest = split
   editingPane = pane?.id || null
   closeMenus()
   $('pane-heading').textContent = pane ? 'Edit pane' : 'Add pane'
@@ -130,14 +135,13 @@ function positionInlineNote(): void {
   const rect = webview.getBoundingClientRect()
   const x = rect.left + webview.clientLeft
   const y = rect.top + webview.clientTop
-  const workspace = $('workspace')
-  const clip = workspace.getBoundingClientRect()
+  const clip = view.page.getBoundingClientRect()
   const left = Math.max(clip.left, x)
   const top = Math.max(clip.top, y)
   const bounds = {
     x: left, y: top,
-    width: Math.min(clip.left + workspace.clientWidth, x + webview.clientWidth) - left,
-    height: Math.min(clip.top + workspace.clientHeight, y + webview.clientHeight) - top
+    width: Math.min(clip.left + view.page.clientWidth, x + webview.clientWidth) - left,
+    height: Math.min(clip.top + view.page.clientHeight, y + webview.clientHeight) - top
   }
   if (bounds.width <= 12 || bounds.height <= 12) { closeInlineNote(); return }
   const overlay = $('inline-note')
@@ -300,18 +304,20 @@ function createPane(pane: Pane): PaneView {
   menuToggle.setAttribute('popovertarget', menu.id)
   menuToggle.setAttribute('aria-expanded', 'false')
   menu.addEventListener('toggle', () => menuToggle.setAttribute('aria-expanded', String(menu.matches(':popover-open'))))
+  const command = (name: string, action: () => void): HTMLButtonElement => button(name, () => { menu.hidePopover(); action() })
   menu.append(menuContext, menuBack, menuForward, menuReload,
-    button('Edit', () => openPane(state.panes.find(item => item.id === pane.id))),
-    button('Hide', () => { menu.hidePopover(); updatePane(pane.id, { hidden: true }) }),
-    button('Remove', () => {
-      menu.hidePopover()
-      act(async () => {
-        const current = state.panes.find(item => item.id === pane.id)
-        if (!current || !confirm(`Remove the ${current.label} pane? Existing findings and its saved session are kept.`)) return
-        applyState(await api.savePanes(state.panes.filter(item => item.id !== pane.id), state.revision))
-      })
-    }))
+    command('Split right', () => openSplit(pane.id, 'right')),
+    command('Split below', () => openSplit(pane.id, 'below')),
+    ...directions.map(([direction, name]) => command(`Move ${name.toLowerCase()}`, () => movePane(pane.id, direction))),
+    command('Swap with…', () => openPaneChoice('swap', pane.id)),
+    command('Maximise / restore', () => changeTiles(tiling => maximise(tiling, pane.id))),
+    command('Park', () => changeTiles(tiling => parkPane(tiling, pane.id))),
+    command('Edit', () => openPane(state.panes.find(item => item.id === pane.id))),
+    command('Remove', () => removePane(pane.id)))
   toolbar.append(dot, label, context, back, forward, reload, url, width, pick, menuToggle)
+  toolbar.addEventListener('pointerdown', event => startPaneDrag(event, pane.id, toolbar))
+  element.addEventListener('focusin', () => setCurrent(pane.id))
+  webview.addEventListener('focus', () => setCurrent(pane.id))
   toolbar.addEventListener('submit', event => {
     event.preventDefault()
     void run(async () => { await webview.loadURL(pageUrl(url.value)) })
@@ -385,192 +391,376 @@ function createPane(pane: Pane): PaneView {
       }
     })
   })
-  element.append(toolbar, menu, webview)
-  const view = { element, webview, label, context, menuContext, menu, menuToggle, url, width, pick, hiddenWidth: 0, hiddenHeight: 0 }
+  const page = document.createElement('div')
+  page.className = 'pane-page'
+  page.append(webview)
+  element.append(toolbar, menu, page)
+  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick,
+    lastBox: { x: 0, y: 0, width: 390, height: 500 } }
   views.set(pane.id, view)
-  // Never move an existing article/webview: flex order handles link-pane insertion.
-  $('workspace').append(element)
+  // The article and its live guest stay attached at this DOM position for their lifetime.
+  workspace.append(element)
   noteResize.observe(webview)
   return view
 }
-function setViewportWidth(view: PaneView, width: Pane['width']): void {
-  view.element.style.flex = width === 'fill' ? '1 0 242px' : `0 0 ${width + 2}px`
-  view.element.style.width = width === 'fill' ? '' : `${width + 2}px`
+function workspaceBounds(): Box {
+  return { x: 0, y: 0, width: workspace.clientWidth, height: workspace.clientHeight }
 }
-function focusTarget(): string | undefined {
-  if (state.layout !== 'focus') return undefined
-  return state.panes.find(pane => !pane.hidden && pane.id === state.focusPaneId)?.id
-    ?? state.panes.find(pane => !pane.hidden)?.id
+
+function placeBox(element: HTMLElement, box: Box): void {
+  element.style.left = `${box.x}px`
+  element.style.top = `${box.y}px`
+  element.style.width = `${box.width}px`
+  element.style.height = `${box.height}px`
 }
-function saveLayout(layout: LayoutPreset, focusId?: string): void {
+
+function changeTiles(change: (tiling: Tiling, bounds: Box) => Tiling, after?: () => void): void {
   act(async () => {
-    try { applyState(await api.saveLayout(layout, focusId ?? state.focusPaneId)) }
-    catch (error) {
-      $<HTMLSelectElement>('layout-preset').value = state.layout
-      throw error
+    const tiling = change(state.tiling, workspaceBounds())
+    if (tiling !== state.tiling) {
+      applyState(await api.saveTiling(tiling, state.revision))
+      if (!$('split-error').hidden) {
+        $('split-error').hidden = true
+        status('Layout updated.')
+      }
     }
+    after?.()
   })
 }
-function renderPanes(): void {
-  for (const [id, view] of views) {
-    if (!state.panes.some(pane => pane.id === id)) { noteResize.unobserve(view.webview); view.element.remove(); views.delete(id) }
+
+function setCurrent(id: string): void {
+  if (!state || id === state.tiling.current || views.get(id)?.element.inert) return
+  changeTiles(tiling => tileIds(tiling.root).includes(id) && tiling.current !== id
+    ? { ...tiling, current: id, maximised: tiling.maximised ? id : null } : tiling)
+}
+
+function goTo(id: string): void {
+  changeTiles((tiling, bounds) => {
+    if (!state.panes.some(pane => pane.id === id)) return tiling
+    if (!tileIds(tiling.root).includes(id)) {
+      const added = addTile(tiling, bounds, id)
+      if (added !== tiling) return { ...added, current: id }
+    }
+    return goToPane(tiling, id)
+  }, () => {
+    const view = views.get(id)
+    if (view && !view.element.inert) view.webview.focus()
+  })
+}
+
+function usePreset(layout: LayoutPreset): void {
+  changeTiles(tiling => {
+    const ids = tileIds(tiling.root)
+    return preset(layout, state.panes.filter(pane => ids.includes(pane.id)).map(pane => pane.id), tiling.current)
+  })
+}
+
+function movePane(id: string, direction: Direction): void {
+  changeTiles((tiling, bounds) => {
+    const other = neighbour(projectTiles(tiling, bounds).tiles, id, direction)
+    return other ? swapPanes(tiling, id, other) : tiling
+  })
+}
+
+function removePane(id: string): void {
+  act(async () => {
+    const pane = state.panes.find(item => item.id === id)
+    if (!pane || !confirm(`Remove the ${pane.label} pane? Existing findings and its saved session are kept.`)) return
+    applyState(await api.savePanes(state.panes.filter(item => item.id !== id), state.revision))
+  })
+}
+
+function splitError(id: string): void {
+  const label = state.panes.find(pane => pane.id === id)?.label ?? 'this pane'
+  const message = `Can’t split ${label}.`
+  status(`${message} ${SPLIT_REFUSAL}`, true)
+  const toast = $('split-error')
+  toast.querySelector('strong')!.textContent = message
+  toast.querySelector('div')!.textContent = SPLIT_REFUSAL
+  const box = views.get(id)?.lastBox
+  toast.style.left = `${Math.max(8, Math.min((box?.x ?? 0) + 10, workspace.clientWidth - 312))}px`
+  toast.style.top = `${Math.min((box?.y ?? 0) + 108, workspace.clientHeight - 100)}px`
+  toast.hidden = false
+  clearTimeout(splitErrorTimer)
+  splitErrorTimer = setTimeout(() => { toast.hidden = true }, 8000)
+}
+
+function showChoice(heading: string, options: [label: string, action: () => void][], footprint?: Box): void {
+  closeMenus()
+  const dialog = $<HTMLDialogElement>('tile-choice')
+  dialog.classList.toggle('split-choice', !!footprint)
+  $('tile-choice-heading').textContent = heading
+  $('tile-options').replaceChildren(...options.map(([label, action]) => button(label, () => { dialog.close(); action() })))
+  dialog.showModal()
+  if (footprint) {
+    const area = workspace.getBoundingClientRect()
+    const left = area.left + footprint.x + (footprint.width - dialog.offsetWidth) / 2
+    const top = area.top + footprint.y + (footprint.height - dialog.offsetHeight) / 2
+    dialog.style.left = `${Math.max(8, Math.min(left, innerWidth - dialog.offsetWidth - 8))}px`
+    dialog.style.top = `${Math.max(8, Math.min(top, innerHeight - dialog.offsetHeight - 8))}px`
+  } else {
+    dialog.style.removeProperty('left')
+    dialog.style.removeProperty('top')
   }
-  $('empty').hidden = state.panes.length > 0
-  const columns = state.layout === 'columns'
-  const focused = focusTarget()
-  document.body.dataset.layout = state.layout
-  $<HTMLSelectElement>('layout-preset').value = state.layout
+}
+
+function openPaneChoice(kind: 'go' | 'swap', id?: string): void {
+  const visible = projectTiles(state.tiling, workspaceBounds()).tiles
+  const options: [string, () => void][] = []
+  for (const pane of state.panes) {
+    if (kind === 'swap' && (pane.id === id || !visible.has(pane.id))) continue
+    options.push([`${pane.label}${visible.has(pane.id) ? '' : ' · parked'}`, () => {
+      if (kind === 'swap' && id) changeTiles(tiling => swapPanes(tiling, id, pane.id))
+      else goTo(pane.id)
+    }])
+  }
+  showChoice(kind === 'go' ? 'Go to pane' : 'Swap with…', options)
+}
+
+function checkedSplit(tiling: Tiling, bounds: Box, id: string, target: string, direction: Direction): Tiling {
+  const next = splitPane(tiling, bounds, target, id, direction)
+  if (!next) { splitError(target); throw new Error(`Can’t split ${state.panes.find(pane => pane.id === target)?.label ?? 'this pane'}. ${SPLIT_REFUSAL}`) }
+  return next
+}
+
+function openSplit(id: string, direction: Direction): void {
+  const bounds = workspaceBounds()
+  const preview = splitPane(state.tiling, bounds, id, ':preview', direction)
+  if (!preview) { splitError(id); return }
+  const source = state.panes.find(pane => pane.id === id)!
+  const options: [string, () => void][] = []
+  if (state.panes.length < 16) {
+    options.push(['New pane · own session', () => openPane(undefined, { id, direction })])
+    options.push([`Copy of ${source.label} · shares session`, () => act(async () => {
+      const current = state.panes.find(pane => pane.id === id)
+      if (!current) throw new Error('This pane has been removed.')
+      const pane = copyPane(current, state.panes, crypto.randomUUID(), current.startUrl)
+      const panes = [...state.panes]
+      panes.splice(panes.findIndex(item => item.id === id) + 1, 0, pane)
+      const tiling = checkedSplit(state.tiling, workspaceBounds(), pane.id, id, direction)
+      applyState(await api.savePanes(panes, state.revision, tiling))
+    })])
+  }
+  const tiled = projectTiles(state.tiling, bounds, true).tiles
+  for (const pane of state.panes.filter(pane => !tiled.has(pane.id))) {
+    options.push([`${pane.label} · parked`, () =>
+      changeTiles((tiling, bounds) => checkedSplit(tiling, bounds, pane.id, id, direction))])
+  }
+  if (!options.length) { status('Park an existing pane or remove a pane before opening another.', true); return }
+  const outline = $('split-preview')
+  const footprint = projectTiles(preview, bounds).tiles.get(':preview')!
+  placeBox(outline, footprint)
+  outline.hidden = false
+  showChoice(`Split ${direction} with…`, options, footprint)
+}
+
+function paintTiles(tiles: ReadonlyMap<string, Box>): void {
+  for (const [id, view] of views) {
+    const tile = tiles.get(id)
+    if (tile) view.lastBox = tile
+    placeBox(view.element, view.lastBox)
+    view.element.classList.toggle('minimized', !tile)
+    view.element.classList.toggle('current', !!tile && id === state.tiling.current)
+    if (!tile && view.menu.matches(':popover-open')) view.menu.hidePopover()
+    view.element.inert = !tile
+    if (tile) view.element.removeAttribute('aria-hidden')
+    else view.element.setAttribute('aria-hidden', 'true')
+  }
+  positionInlineNote()
+}
+
+function renderPanes(): void {
+  const ids = new Set(state.panes.map(pane => pane.id))
+  for (const [id, view] of views) {
+    if (!ids.has(id)) { noteResize.unobserve(view.webview); view.element.remove(); views.delete(id) }
+  }
+  const bounds = workspaceBounds()
+  const { tiles, dividers } = projectTiles(state.tiling, bounds)
+  $('empty').hidden = tiles.size > 0
+  $('empty-heading').textContent = state.panes.length ? 'All panes are parked' : 'Compare your roles side by side'
+  $('empty-copy').hidden = state.panes.length > 0
+  $('first-pane').textContent = state.panes.length ? 'Go to pane' : 'Add your first pane'
   $<HTMLButtonElement>('add-pane').disabled = state.panes.length >= 16
   const focusedChip = (document.activeElement as HTMLElement | null)?.dataset.paneChip
-  const focusStrip = $('focus-strip')
-  focusStrip.hidden = state.layout !== 'focus' || !$('app-header').hidden
-  focusStrip.replaceChildren()
+  const strip = $('focus-strip')
+  strip.hidden = !$('app-header').hidden || !state.panes.length || (state.chrome.zen && tiles.size === state.panes.length)
+  strip.replaceChildren()
   const chips = $('pane-chips')
   chips.replaceChildren()
-  const paneChips = focusStrip.hidden ? chips : focusStrip
-  for (const [index, pane] of state.panes.entries()) {
+  const paneChips = strip.hidden ? chips : strip
+  for (const pane of state.panes) {
     const view = views.get(pane.id) ?? createPane(pane)
-    const parked = pane.hidden || (state.layout === 'focus' && pane.id !== focused)
-    const wasHidden = view.element.classList.contains('minimized')
-    if (parked && !wasHidden) {
-      view.hiddenWidth = Math.round(view.webview.getBoundingClientRect().width) || (typeof pane.width === 'number' ? pane.width : 390)
-      view.hiddenHeight = view.element.getBoundingClientRect().height || Math.max(240, $('workspace').clientHeight)
-    }
+    const parked = !tiles.has(pane.id)
     view.label.textContent = pane.label
     view.label.title = pane.label
     view.element.style.setProperty('--role-colour', pane.colour)
+    view.element.style.setProperty('--viewport-width', pane.width === 'fill' ? '100%' : `${pane.width}px`)
     view.menuToggle.setAttribute('aria-label', `Pane menu for ${pane.label}`)
     view.menuContext.textContent = pane.context || 'No pane context.'
     view.context.title = pane.context
     view.context.textContent = pane.context
     view.context.hidden = !pane.context
-    view.element.style.order = String(index * 2)
-    view.element.classList.toggle('minimized', parked)
-    view.element.inert = parked
-    if (parked) {
-      view.menu.hidePopover()
-      view.element.setAttribute('aria-hidden', 'true')
-      view.element.style.height = `${view.hiddenHeight}px`
-      setViewportWidth(view, view.hiddenWidth)
-    } else {
-      view.element.removeAttribute('aria-hidden')
-      view.element.style.height = ''
-      const draggingWidth = resize?.leftId === pane.id ? resize.left : resize?.rightId === pane.id ? resize.right : pane.width
-      setViewportWidth(view, columns ? draggingWidth : 'fill')
-    }
     const custom = typeof pane.width === 'number' && ![390, 768, 1280].includes(pane.width)
     view.width.options[4].textContent = custom ? `${pane.width} · Custom` : 'Custom…'
-    view.width.value = columns ? (custom ? 'custom' : String(pane.width)) : 'fill'
-    view.width.disabled = !columns
-    view.width.title = columns ? 'Viewport width' : 'Viewport widths apply in Columns layout'
-    const chip = button('', () => {
-      if (pane.hidden) updatePane(pane.id, { hidden: false })
-      else if (state.layout === 'focus') saveLayout('focus', pane.id)
-      else {
-        view.element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        if (state.chrome.toolbarsHidden && !state.chrome.zen) view.webview.focus()
-        else view.menuToggle.focus({ preventScroll: true })
-      }
-    }, pane.hidden ? `Restore ${pane.label}` : `Focus ${pane.label}`)
-    chip.className = `pane-chip${pane.hidden ? ' is-hidden' : ''}`
+    view.width.value = custom ? 'custom' : String(pane.width)
+    const chip = button('', () => goTo(pane.id), parked ? `Restore ${pane.label}` : `Focus ${pane.label}`)
+    chip.className = `pane-chip${parked ? ' is-hidden' : ''}`
     chip.dataset.paneChip = pane.id
-    if (pane.id === focused) chip.setAttribute('aria-current', 'true')
+    if (pane.id === state.tiling.current) chip.setAttribute('aria-current', 'true')
     chip.style.setProperty('--role-colour', pane.colour)
-    chip.title = `${pane.label}${pane.hidden ? ' · hidden' : ''}${pane.context ? ` · ${pane.context}` : ''}`
+    chip.title = `${pane.label}${parked ? ' · parked' : ''}${pane.context ? ` · ${pane.context}` : ''}`
     const dot = document.createElement('span')
     dot.className = 'role-dot'
     dot.setAttribute('aria-hidden', 'true')
     const chipLabel = document.createElement('span')
     chipLabel.className = 'chip-label'
-    chipLabel.textContent = `${pane.label}${pane.hidden ? ' · hidden' : ''}`
+    chipLabel.textContent = `${pane.label}${parked ? ' · parked' : ''}`
     chip.append(dot, chipLabel)
     paneChips.append(chip)
     if (pane.id === focusedChip) chip.focus({ preventScroll: true })
   }
-  if (!resize) renderGaps()
+  paintTiles(tiles)
+  renderDividers(dividers)
+  renderMiniMap(bounds)
 }
-function persistResize(leftId: string, rightId: string, left: number, right: number): void {
-  act(async () => {
-    try {
-      applyState(await api.savePanes(state.panes.map(pane =>
-        pane.id === leftId ? { ...pane, width: left } : pane.id === rightId ? { ...pane, width: right } : pane), state.revision))
-      status(`Viewport widths saved: ${left}px and ${right}px.`)
-    } catch (error) {
-      renderPanes()
-      throw error
-    }
-  })
+
+function renderMiniMap(bounds: Box): void {
+  const map = $('restore-layout')
+  map.hidden = !state.tiling.maximised
+  if (map.hidden) return
+  const { tiles } = projectTiles(state.tiling, bounds, true)
+  map.replaceChildren('Layout behind', ...[...tiles].map(([id, tile]) => {
+    const element = document.createElement('span')
+    placeBox(element, { x: 6 + tile.x / bounds.width * 120, y: 24 + tile.y / bounds.height * 72,
+      width: tile.width / bounds.width * 120, height: tile.height / bounds.height * 72 })
+    element.style.setProperty('--role-colour', state.panes.find(pane => pane.id === id)!.colour)
+    element.classList.toggle('current', id === state.tiling.current)
+    return element
+  }))
 }
-function resizedWidths(left: number, right: number, delta: number): [number, number] {
-  const change = Math.max(Math.max(240 - left, right - 3840), Math.min(Math.min(3840 - left, right - 240), Math.round(delta)))
-  return [left + change, right - change]
+
+function commitResize(divider: Divider, delta: number): void {
+  changeTiles((tiling, bounds) => {
+    const current = projectTiles(tiling, bounds).dividers.find(item =>
+      item.firstId === divider.firstId && item.secondId === divider.secondId)
+    if (!current) return tiling
+    const root = resizeTile(tiling.root, current, delta)
+    return root === tiling.root ? tiling : { ...tiling, root }
+  }, renderPanes)
 }
-function renderGaps(): void {
-  const focusedGap = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.gapId : undefined
-  for (const gap of document.querySelectorAll('.pane-gap')) gap.remove()
-  if (state.layout !== 'columns') return
-  const visible = state.panes.filter(pane => !pane.hidden)
-  for (let index = 0; index < visible.length - 1; index++) {
-    const leftPane = visible[index]
-    const rightPane = visible[index + 1]
+
+function renderDividers(dividers: Divider[]): void {
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.gapId
+  const chrome = $('tile-chrome')
+  chrome.replaceChildren()
+  for (const divider of dividers) {
     const gap = document.createElement('div')
     gap.className = 'pane-gap'
     gap.tabIndex = 0
-    gap.style.order = String(state.panes.indexOf(leftPane) * 2 + 1)
-    gap.dataset.gapId = `${leftPane.id}:${rightPane.id}`
+    gap.dataset.gapId = divider.path
+    placeBox(gap, divider.box)
+    const x = divider.axis === 'x'
     gap.setAttribute('role', 'separator')
-    gap.setAttribute('aria-orientation', 'vertical')
-    gap.setAttribute('aria-label', `Resize ${leftPane.label} and ${rightPane.label}`)
-    gap.setAttribute('aria-valuemin', '240')
-    gap.setAttribute('aria-valuemax', '3840')
-    gap.title = 'Drag to resize adjacent panes, or use Left/Right (Shift for 50px). Width presets are available in each pane.'
-    const widths = (): [number, number] => [
-      Math.round(views.get(leftPane.id)!.webview.getBoundingClientRect().width),
-      Math.round(views.get(rightPane.id)!.webview.getBoundingClientRect().width)
-    ]
-    gap.setAttribute('aria-valuenow', String(widths()[0]))
+    gap.setAttribute('aria-orientation', x ? 'vertical' : 'horizontal')
+    gap.setAttribute('aria-label', x ? 'Resize tiles horizontally' : 'Resize tiles vertically')
+    for (const [key, value] of [['min', divider.min], ['max', divider.max], ['now', divider.size]]) gap.setAttribute(`aria-value${key}`, String(value))
+    gap.setAttribute('aria-disabled', String(divider.min === divider.max))
     gap.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      const sign = event.key === (x ? 'ArrowRight' : 'ArrowDown') ? 1 : event.key === (x ? 'ArrowLeft' : 'ArrowUp') ? -1 : 0
+      if (!sign) return
       event.preventDefault()
-      const [left, right] = resizedWidths(...widths(), (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 50 : 10))
-      persistResize(leftPane.id, rightPane.id, left, right)
+      commitResize(divider, sign * (event.shiftKey ? 50 : 10))
     })
     gap.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return
+      if (event.button !== 0 || divider.min === divider.max) return
       event.preventDefault()
-      const [startLeft, startRight] = widths()
-      const startX = event.clientX
-      resize = { leftId: leftPane.id, rightId: rightPane.id, left: startLeft, right: startRight }
       gap.setPointerCapture(event.pointerId)
       document.body.classList.add('resizing')
-      const move = (moveEvent: PointerEvent): void => {
-        if (moveEvent.pointerId !== event.pointerId || !resize) return
-        const [left, right] = resizedWidths(startLeft, startRight, moveEvent.clientX - startX)
-        resize.left = left
-        resize.right = right
-        setViewportWidth(views.get(leftPane.id)!, left)
-        setViewportWidth(views.get(rightPane.id)!, right)
-        gap.setAttribute('aria-valuenow', String(left))
+      document.body.style.cursor = x ? 'col-resize' : 'row-resize'
+      const tiling = state.tiling
+      const start = x ? event.clientX : event.clientY
+      let delta = 0
+      const move = (next: PointerEvent): void => {
+        delta = (x ? next.clientX : next.clientY) - start
+        const root = resizeTile(tiling.root, divider, delta)
+        const preview = projectTiles({ ...tiling, root }, workspaceBounds())
+        paintTiles(preview.tiles)
+        const rendered = preview.dividers.find(item => item.path === divider.path)
+        if (rendered) placeBox(gap, rendered.box)
       }
-      const finish = (finishEvent: PointerEvent): void => {
-        if (finishEvent.pointerId !== event.pointerId || !resize) return
-        const result = resize
-        resize = null
-        document.body.classList.remove('resizing')
+      const finish = (next: PointerEvent): void => {
         gap.removeEventListener('pointermove', move)
+        gap.removeEventListener('lostpointercapture', finish)
         gap.removeEventListener('pointerup', finish)
-        gap.removeEventListener('pointercancel', finish)
-        if (gap.hasPointerCapture(event.pointerId)) gap.releasePointerCapture(event.pointerId)
-        persistResize(result.leftId, result.rightId, result.left, result.right)
+        document.body.classList.remove('resizing')
+        document.body.style.removeProperty('cursor')
+        if (next.type === 'pointerup') commitResize(divider, delta)
+        else renderPanes()
       }
       gap.addEventListener('pointermove', move)
+      gap.addEventListener('lostpointercapture', finish)
       gap.addEventListener('pointerup', finish)
-      gap.addEventListener('pointercancel', finish)
     })
-    $('workspace').append(gap)
-    if (gap.dataset.gapId === focusedGap) gap.focus()
+    chrome.append(gap)
+    if (gap.dataset.gapId === focused) gap.focus({ preventScroll: true })
   }
 }
+
+function startPaneDrag(event: PointerEvent, id: string, toolbar: HTMLElement): void {
+  if (event.button !== 0 || (event.target as Element).closest('button, input, select')) return
+  event.preventDefault()
+  let dragging = false
+  let drop: { id: string; edge: Direction | 'swap' } | undefined
+  const zones = $('drop-zones')
+  toolbar.setPointerCapture(event.pointerId)
+  // Cover guest surfaces before the pointer can cross into one.
+  document.body.classList.add('dragging-pane')
+  const move = (next: PointerEvent): void => {
+    if (!dragging && Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) < 6) return
+    if (!dragging) { dragging = true; closeMenus() }
+    const area = workspace.getBoundingClientRect()
+    const x = next.clientX - area.left, y = next.clientY - area.top
+    const target = [...projectTiles(state.tiling, workspaceBounds()).tiles].find(([paneId, box]) =>
+      paneId !== id && x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height)
+    zones.hidden = !target
+    if (!target) { drop = undefined; return }
+    const [targetId, box] = target
+    const fx = (x - box.x) / box.width, fy = (y - box.y) / box.height
+    const edge = fx < .15 ? 'left' : fx > .85 ? 'right' : fy < .15 ? 'above' : fy > .85 ? 'below' : 'swap'
+    if (drop?.id === targetId && drop.edge === edge) return
+    drop = { id: targetId, edge }
+    placeBox(zones, box)
+    const label = state.panes.find(pane => pane.id === targetId)!.label
+    zones.replaceChildren(...(['left', 'right', 'above', 'below', 'swap'] as const).map(value => {
+      const zone = document.createElement('span')
+      zone.style.gridArea = value
+      zone.textContent = value === 'swap' ? `Swap with ${label}` : `Split ${value}`
+      zone.classList.toggle('active', value === edge)
+      return zone
+    }))
+  }
+  const finish = (next: PointerEvent): void => {
+    toolbar.removeEventListener('pointermove', move)
+    toolbar.removeEventListener('lostpointercapture', finish)
+    toolbar.removeEventListener('pointerup', finish)
+    document.body.classList.remove('dragging-pane')
+    zones.hidden = true
+    if (next.type !== 'pointerup' || !drop) return
+    const { id: target, edge } = drop
+    changeTiles((tiling, bounds) => edge === 'swap' ? swapPanes(tiling, id, target) : checkedSplit(tiling, bounds, id, target, edge))
+  }
+  toolbar.addEventListener('pointermove', move)
+  toolbar.addEventListener('pointerup', finish)
+  toolbar.addEventListener('lostpointercapture', finish)
+}
+
+const workspaceResize = new ResizeObserver(() => {
+  if (!state) return
+  const { width, height } = workspaceBounds()
+  void run(async () => api.workspaceSize(width, height))
+  renderPanes()
+})
+workspaceResize.observe(workspace)
 function filter(): FindingFilter {
   return {
     paneId: $<HTMLSelectElement>('filter-pane').value || undefined,
@@ -757,8 +947,27 @@ function send(kind: 'copy' | 'export'): void {
   })
 }
 $('add-pane').addEventListener('click', () => openPane())
-$('first-pane').addEventListener('click', () => openPane())
-$('layout-preset').addEventListener('change', event => saveLayout((event.currentTarget as HTMLSelectElement).value as LayoutPreset))
+$('first-pane').addEventListener('click', () => state.panes.length ? openPaneChoice('go') : openPane())
+const layoutMenu = $('layout-menu')
+const withCurrent = (action: (id: string) => void): void => { if (state.tiling.current) action(state.tiling.current) }
+const layoutAction = (label: string, action: () => void): HTMLButtonElement => button(label, () => { closeMenus(); action() })
+layoutMenu.append(
+  ...(['columns', 'grid', 'focus'] as const).map(layout => layoutAction(layout[0].toUpperCase() + layout.slice(1), () => usePreset(layout))),
+  layoutAction('Split right', () => withCurrent(id => openSplit(id, 'right'))),
+  layoutAction('Split below', () => withCurrent(id => openSplit(id, 'below'))),
+  layoutAction('Equal sizes', () => changeTiles(tiling => ({ ...tiling, root: equalise(tiling.root) }))),
+  ...directions.map(([direction, label]) => layoutAction(`Move ${label.toLowerCase()}`, () => withCurrent(id => movePane(id, direction)))),
+  layoutAction('Swap with…', () => withCurrent(id => openPaneChoice('swap', id))),
+  layoutAction('Maximise / restore', () => withCurrent(id => changeTiles(tiling => maximise(tiling, id)))),
+  layoutAction('Park', () => withCurrent(id => changeTiles(tiling => parkPane(tiling, id)))),
+  layoutAction('Go to pane…', () => openPaneChoice('go'))
+)
+for (const id of ['layout-menu-toggle', 'zen-layout']) {
+  $(id).addEventListener('click', () => positionMenu(layoutMenu, $(id)))
+  layoutMenu.addEventListener('toggle', () => $(id).setAttribute('aria-expanded', String(layoutMenu.matches(':popover-open'))))
+}
+$('restore-layout').addEventListener('click', () => withCurrent(id => changeTiles(tiling => maximise(tiling, id))))
+$('tile-choice').addEventListener('close', () => { $('split-preview').hidden = true })
 for (const close of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
   close.addEventListener('click', () => $<HTMLDialogElement>(close.dataset.close!).close())
 }
@@ -825,6 +1034,7 @@ $('pane-form').addEventListener('submit', event => {
   event.preventDefault()
   const id = editingPane || crypto.randomUUID()
   const wasEditing = editingPane !== null
+  const split = splitRequest
   const label = $<HTMLInputElement>('pane-label').value.trim()
   const url = $<HTMLInputElement>('pane-url').value
   const context = $<HTMLTextAreaElement>('pane-context').value
@@ -833,8 +1043,12 @@ $('pane-form').addEventListener('submit', event => {
     const startUrl = pageUrl(url)
     const previous = state.panes.find(item => item.id === id)
     if (wasEditing && !previous) throw new Error('This pane has been removed.')
-    const pane: Pane = { id, session: id, hidden: false, width: 'fill', ...previous, label, startUrl, context, colour }
-    applyState(await api.savePanes(previous ? state.panes.map(item => item.id === id ? pane : item) : [...state.panes, pane], state.revision))
+    const pane: Pane = { id, session: id, width: 'fill', ...previous, label, startUrl, context, colour }
+    const bounds = workspaceBounds()
+    const tiling = previous ? state.tiling : split
+      ? checkedSplit(state.tiling, bounds, id, split.id, split.direction)
+      : addTile(state.tiling, bounds, id)
+    applyState(await api.savePanes(previous ? state.panes.map(item => item.id === id ? pane : item) : [...state.panes, pane], state.revision, tiling))
     $<HTMLDialogElement>('pane-dialog').close()
     if (previous && previous.startUrl !== startUrl) await views.get(id)!.webview.loadURL(startUrl)
     status('Pane saved. Links opened from this pane share its session; independently added panes stay isolated.')
@@ -906,6 +1120,8 @@ void run(async () => {
     else if (event.kind === 'notice') status(event.message, true)
     else toggleChrome(event.key)
   })
+  const { width, height } = workspaceBounds()
+  await api.workspaceSize(width, height)
   window.addEventListener('beforeunload', unsubscribe, { once: true })
   status('Ready. Sign in directly inside each pane. No credentials are collected by the review shell.')
   document.body.setAttribute('aria-busy', 'false')

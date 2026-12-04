@@ -3,9 +3,10 @@ import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/pr
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName, sensitivePageUrl } from '../shared/logic'
-import { chromeShortcuts, type AppState, type ElementFinding, type ExportPane, type Finding, type LinkAction, type Pane, type ReviewEvent, type Selection } from '../shared/model'
-import { batchIdsSchema, chromeSchema, focusPaneIdSchema, layoutSchema, panesSchema, pathsSchema, selectionSchema, stateSchema } from '../shared/schema'
+import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName, sensitivePageUrl } from '../shared/logic'
+import { chromeShortcuts, type AppState, type ElementFinding, type ExportPane, type Finding, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
+import { batchIdsSchema, chromeSchema, panesSchema, parseTiling, pathsSchema, selectionSchema, stateSchema, workspaceSizeSchema } from '../shared/schema'
+import { addTile, retainTiles } from '../shared/tiling'
 import { productName } from '../../package.json'
 
 app.setName(productName)
@@ -15,6 +16,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'review-capture', privileges: { 
 let window: BrowserWindow
 let state: AppState
 let store: string
+let workspace = { x: 0, y: 0, width: 0, height: 0 }
 let captureDir: string
 const guestPreload = resolve(import.meta.dirname, '../preload/guest.cjs')
 const guests = new Map<number, string>()
@@ -84,18 +86,11 @@ async function openLink(rawPaneId: unknown, rawUrl: unknown, rawAction: unknown)
     return state
   }
   if (state.panes.length >= 16) throw new Error('The 16-pane limit is reached. Remove a pane before opening another.')
-  let suffix = 2
-  let label = `${source.label.slice(0, 119 - String(suffix).length)} ${suffix}`
-  while (state.panes.some(pane => pane.label === label)) {
-    suffix++
-    label = `${source.label.slice(0, 119 - String(suffix).length)} ${suffix}`
-  }
-  const pane: Pane = {
-    id: randomUUID(), label, startUrl: url,
-    session: source.session, context: source.context, colour: source.colour, width: source.width, hidden: false
-  }
+  const pane = copyPane(source, state.panes, randomUUID(), url)
   const index = state.panes.indexOf(source)
-  const next = await persist({ ...state, panes: [...state.panes.slice(0, index + 1), pane, ...state.panes.slice(index + 1)] })
+  const panes = [...state.panes.slice(0, index + 1), pane, ...state.panes.slice(index + 1)]
+  const tiling = addTile(state.tiling, workspace, pane.id, source.id)
+  const next = await persist({ ...state, panes, tiling })
   notify({ kind: 'state', state: next })
   return next
 }
@@ -299,25 +294,28 @@ async function start(): Promise<void> {
     return net.fetch(pathToFileURL(join(captureDir, filename)).href)
   })
   handle('review:load', async () => ({ state, guestPreload: pathToFileURL(guestPreload).href, userData: root }))
-  handle('review:panes', async (value, revision) => {
-    if (revision !== state.revision) {
-      notify({ kind: 'state', state })
-      throw new Error('Panes changed in another action. Try again.')
-    }
+  const requireRevision = (revision: unknown): void => {
+    if (revision === state.revision) return
+    notify({ kind: 'state', state })
+    throw new Error('Panes changed in another action. Try again.')
+  }
+  handle('review:panes', async (value, revision, rawTiling) => {
+    requireRevision(revision)
     const panes = panesSchema.parse(value)
-    const focusPaneId = panes.some(pane => pane.id === state.focusPaneId) ? state.focusPaneId : null
-    return persist({ ...state, panes, focusPaneId })
+    const tiling = rawTiling === undefined ? retainTiles(state.tiling, panes.map(pane => pane.id)) : parseTiling(rawTiling, panes)
+    return persist({ ...state, panes, tiling })
   })
   handle('review:chrome', async value => {
     const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
     if (process.platform === 'darwin') window.setWindowButtonVisibility(!next.chrome.zen)
     return next
   })
-  handle('review:layout', async (rawLayout, rawFocusPaneId) => {
-    const layout = layoutSchema.parse(rawLayout)
-    const focusPaneId = focusPaneIdSchema.parse(rawFocusPaneId)
-    if (focusPaneId !== null && !state.panes.some(pane => pane.id === focusPaneId)) throw new Error('This pane has been removed.')
-    return persist({ ...state, layout, focusPaneId })
+  handle('review:tiling', async (value, revision) => {
+    requireRevision(revision)
+    return persist({ ...state, tiling: parseTiling(value, state.panes) })
+  })
+  handle('review:workspace-size', async (width, height) => {
+    workspace = { ...workspace, width: workspaceSizeSchema.parse(width), height: workspaceSizeSchema.parse(height) }
   })
   handle('review:associate', async (paneId, guestId) => {
     const pane = state.panes.find(pane => pane.id === paneId)

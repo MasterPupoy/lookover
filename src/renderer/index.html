@@ -13,7 +13,7 @@
     <button id="add-pane">+ Pane</button>
     <span id="status" role="status" aria-live="polite">Loading…</span>
     <nav id="chrome-controls" aria-label="View controls">
-      <select id="layout-preset" aria-label="Pane layout" title="Pane layout"><option value="columns">Columns</option><option value="grid">Grid</option><option value="focus">Focus</option></select>
+      <button id="layout-menu-toggle" popovertarget="layout-menu" aria-expanded="false">Layout ▾</button>
       <button id="toggle-toolbars" aria-label="Hide pane toolbars">Toolbars</button>
       <button id="toggle-findings" aria-label="Hide findings">Findings <span id="findings-toggle-count" class="count">0</span></button>
       <button id="app-more" aria-label="More app options" aria-expanded="false" popovertarget="app-menu">⋯</button>
@@ -25,10 +25,18 @@
       <button id="toggle-keyboard-shortcuts" aria-pressed="false">Keyboard shortcuts <span id="keyboard-shortcut-state" aria-hidden="true">Off</span></button>
     </div>
   </header>
+  <div id="layout-menu" class="popup-menu" popover></div>
   <button id="restore-topbar" aria-label="Show top bar" hidden>Show top bar</button>
-  <nav id="focus-strip" aria-label="Focus layout panes" hidden></nav>
+  <nav id="focus-strip" aria-label="Panes" hidden></nav>
   <main>
-    <section id="workspace" aria-label="Review panes"><div id="empty"><h2>Compare your roles side by side</h2><p>Add a pane for each role, then sign in directly on the page.<br>Sessions stay separate and survive restarting the app.</p><button id="first-pane" class="primary">Add your first pane</button></div></section>
+    <section id="workspace" aria-label="Review panes">
+      <div id="empty"><h2 id="empty-heading">Compare your roles side by side</h2><p id="empty-copy">Add a pane for each role, then sign in directly on the page.<br>Sessions stay separate and survive restarting the app.</p><button id="first-pane" class="primary">Add your first pane</button></div>
+      <div id="tile-chrome"></div>
+      <div id="drop-zones" aria-hidden="true" hidden></div>
+      <div id="split-preview" aria-hidden="true" hidden></div>
+      <button id="restore-layout" aria-label="Restore tiled layout" title="Restore tiled layout" hidden>Layout behind</button>
+      <div id="split-error" role="alert" hidden><strong></strong><div></div></div>
+    </section>
     <aside id="findings-sidebar" aria-label="Findings queue">
       <div class="queue-heading"><h2>Findings <span id="count" class="count" title="Active, not sent yet">0</span></h2><button id="general-note" aria-label="Add general note">+ Note</button><button id="collapse-findings" aria-label="Collapse findings" title="Collapse findings">›</button></div>
       <div class="send-actions"><button id="copy-agent" class="primary" disabled>Copy for agent (0)</button><button id="export" disabled>Export</button></div>
@@ -56,8 +64,14 @@
     <span id="zen-status" role="status" class="hint" hidden></span>
     <button id="zen-open-findings" aria-controls="findings-sidebar" aria-expanded="false">Open findings <span id="zen-count" class="count" title="Active, not sent yet">0</span></button>
     <button id="zen-copy" class="primary" disabled>Copy for agent (0)</button>
+    <button id="zen-layout" popovertarget="layout-menu">Layout ▾</button>
     <button id="exit-zen">Exit zen</button>
   </aside>
+  <dialog id="tile-choice" aria-labelledby="tile-choice-heading">
+    <h2 id="tile-choice-heading"></h2>
+    <div id="tile-options"></div>
+    <div class="actions"><button data-close="tile-choice">Cancel</button></div>
+  </dialog>
   <dialog id="pane-dialog" aria-labelledby="pane-heading"><form id="pane-form">
     <h2 id="pane-heading">Add pane</h2>
     <label>Role label<input id="pane-label" required maxlength="120" placeholder="e.g. Admin"></label>

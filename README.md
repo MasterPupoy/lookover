@@ -2,10 +2,10 @@
 
 A small desktop workspace for reviewing live web pages with coding agents.
 
-- Compare live panes in Columns or Grid, or switch to Focus for one large pane, without reloading pages. Each independently added pane has its own persistent login session.
+- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own persistent login session.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for an agent.
-- Resize or hide panes, compare roles, and archive completed reviews without losing their captures.
+- Resize tiles, park panes offscreen without reloading, and maximise a pane without losing the layout behind it.
 - Use zen mode for more page space while keeping Pick and findings actions within reach. App-wide keyboard shortcuts are optional and off by default.
 
 ![Two role sessions and screenshot findings in the synthetic review fixture](docs/screenshot.png)

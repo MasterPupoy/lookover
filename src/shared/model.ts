@@ -1,3 +1,5 @@
+import type { Tiling } from './tiling'
+
 export const roleColours = ['#82bdff', '#ffb37a', '#c9b3ff', '#7fdcaa', '#ff9fc6', '#f2d675'] as const
 export type RoleColour = typeof roleColours[number]
 
@@ -6,7 +8,6 @@ export interface Pane {
   label: string
   startUrl: string
   session: string
-  hidden: boolean
   width: number | 'fill'
   context: string
   colour: RoleColour
@@ -62,7 +63,6 @@ export interface ChromeState {
 export const chromeShortcuts: Readonly<Partial<Record<string, keyof ChromeState>>> = {
   f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen'
 }
-export type LayoutPreset = 'columns' | 'grid' | 'focus'
 export interface AppState {
   revision: number
   panes: Pane[]
@@ -70,8 +70,7 @@ export interface AppState {
   sensitivePaths: string[]
   lastExport: string | null
   chrome: ChromeState
-  layout: LayoutPreset
-  focusPaneId: string | null
+  tiling: Tiling
 }
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
@@ -80,9 +79,10 @@ export type ReviewEvent =
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
-  savePanes(panes: Pane[], revision: number): Promise<AppState>
+  savePanes(panes: Pane[], revision: number, tiling?: Tiling): Promise<AppState>
   saveChrome(chrome: ChromeState): Promise<AppState>
-  saveLayout(layout: LayoutPreset, focusPaneId: string | null): Promise<AppState>
+  saveTiling(tiling: Tiling, revision: number): Promise<AppState>
+  workspaceSize(width: number, height: number): Promise<void>
   associateGuest(paneId: string, guestId: number): Promise<void>
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
