@@ -151,6 +151,17 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   const viewerGuest = await guestId(viewer.id)
   await fixture.waitRole(adminGuest, 'admin')
   await fixture.waitRole(viewerGuest, 'viewer')
+  const adminUrl = pane(admin.id).getByRole('textbox', { name: 'Page URL' })
+  await adminUrl.fill(`${base}/proof-agent?query=SYNTHETIC-AGENT-QUERY`)
+  await adminUrl.press('Enter')
+  await page().waitForFunction(id => {
+    const view = document.querySelector(`.pane[data-pane-id="${id}"] webview`) as Electron.WebviewTag
+    return new URL(view.getURL()).pathname === '/proof-agent'
+  }, admin.id)
+  const inputPoint = await fixture.guestValue(adminGuest, `(() => {
+    const bounds = document.querySelector('#fixture-input').getBoundingClientRect();
+    return { x: (bounds.left + bounds.width / 2) / innerWidth, y: (bounds.top + bounds.height / 2) / innerHeight };
+  })()`) as { x: number; y: number }
   const resolved = await capture(admin.id, '#action', 'Review button needs clearer copy')
   const taken = await note('Check the viewer empty state')
   const archived = await note('Retire the outdated banner')
@@ -171,10 +182,17 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   await dialog('Agents').waitFor()
   await loc('#agent-copy-config').waitFor()
   await shot('02-connect-empty')
+  const first = await config()
+  await loc('#agent-copy-config').click()
+  await dialog('Agents').getByText('MCP config copied.', { exact: true }).waitFor()
+  const copiedConfig = await app().evaluate(({ clipboard }) => clipboard.readText())
+  const mcpConfig = JSON.parse(copiedConfig).mcpServers.lookover
+  assert(mcpConfig.url === first.endpoint && mcpConfig.headers.Authorization === `Bearer ${first.secret}`)
+  assert(!(await loc('#agent-mcp-config').textContent())!.includes(first.secret), 'Copy leaves the secret masked')
+  console.log('PASS More Agents copies valid MCP configuration without revealing the secret')
   await loc('#agent-ask-archive').check()
   await page().waitForFunction(() => window.review.agentStatus().then(status => status.askBeforeArchive))
   await loc('#agent-settings-close').click()
-  const first = await config()
   const endpoint = URL.parse(first.endpoint)!
   assert.match(first.endpoint, /^http:\/\/127\.0\.0\.1:[1-9]\d*\/mcp$/)
   const bound = await app().evaluate((_electron, port) => {
@@ -214,7 +232,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   try {
     const refusal = begin(first, 'Proof refused')
     await approve('Proof refused', 'Refuse')
-    await assert.rejects(refusal.ready, /403|refus/i)
+    await assert.rejects(refusal.ready, { code: 403, message: /was not approved/ })
     assert.equal((await status()).connections.length, 0)
 
     const sessionFile = join(data, 'cli-session.json')
@@ -249,6 +267,15 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.equal(cliShow.finding.state.stage, 'sent')
     assert.equal(cliShow.screenshot.mimeType, 'image/png')
     assert.equal(Buffer.from(cliShow.screenshot.data, 'base64').subarray(0, 8).toString('hex'), pngHeader)
+    const controlPixel = await app().evaluate(({ nativeImage }, { data, point }) => {
+      const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+      const { width, height } = image.getSize()
+      const offset = (Math.floor(point.y * height) * width + Math.floor(point.x * width)) * 4
+      return image.toBitmap().subarray(offset, offset + 4).toString('hex')
+    }, { data: cliShow.screenshot.data, point: inputPoint })
+    assert.equal(controlPixel, '291d14ff', 'Agent capture masks synthetic input pixels')
+    assert.doesNotMatch(JSON.stringify(cliShow.finding), /SYNTHETIC-AGENT-QUERY|synthetic-secret/)
+    console.log('PASS Agent PNG masks input pixels and returned finding omits query strings and input values')
     assert.equal((await stat(sessionFile)).mode & 0o777, 0o600)
     const sessionText = await readFile(sessionFile, 'utf8')
     const cached = JSON.parse(sessionText) as { endpoint: string; id: string }
@@ -322,12 +349,21 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.deepEqual(await call<Activity>('get_activity', { cursor: secondPage.cursor }), { events: [], cursor: secondPage.cursor })
 
     await loc('#filter-archive').selectOption('all')
-    await card(resolved.id).getByText(reply, { exact: true }).waitFor()
+    await card(resolved.id).getByText(reply, { exact: true }).scrollIntoViewIfNeeded()
     await card(resolved.id).getByText('Resolved', { exact: true }).waitFor()
     assert.equal(await card(resolved.id).getByRole('button', { name: `Open link · ${new URL(link).hostname}`, exact: true }).getAttribute('title'), link)
     await card(taken.id).getByText(/Taken/).first().waitFor()
     await card(archived.id).getByRole('button', { name: 'Restore', exact: true }).waitFor()
     await shot('01-connected-default')
+    await app().evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800))
+    await page().waitForFunction(() => innerWidth === 1280 && innerHeight === 800)
+    assert(await loc('#agent-chip').isVisible())
+    assert(await card(resolved.id).getByText('Resolved', { exact: true }).isVisible())
+    assert(await page().evaluate(() => document.documentElement.scrollWidth === innerWidth))
+    await shot('09-laptop')
+    await app().evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900))
+    await page().waitForFunction(() => innerWidth === 1440 && innerHeight === 900)
+    console.log('PASS Agent controls and resolved cards fit 1280×800 without horizontal overflow')
     const history = card(resolved.id).locator('details.agent-history')
     await history.locator('summary').click()
     await history.getByText(/Proof manager/).first().waitFor()
@@ -340,7 +376,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     await activity.waitFor()
     assert.equal(await loc('#agent-activity-period').inputValue(), 'since')
     await loc('#agent-activity-scope').selectOption(folderScope)
-    await activity.getByText(/Proof manager/).first().waitFor()
+    await loc('#agent-activity-list').getByText(/Proof manager/).first().waitFor()
     assert.doesNotMatch((await activity.textContent())!, /Outside workspace capture/)
     await shot('06-activity-many')
     for (const name of ['Reopen', 'Take back', 'Restore']) await activity.getByRole('button', { name, exact: true }).click()

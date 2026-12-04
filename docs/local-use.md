@@ -56,9 +56,35 @@ In Workspace mode, `1`–`9` follows chip order and the backtick returns to the 
 
 Right-click a link for **Open in new pane**, **Open here**, or **Open in system browser**. HTTP(S) links using `target=_blank` or `window.open` open another pane instead of a native popup. The new pane's chip is inserted after its source; the pane tiles beside the source if it can, elsewhere if there is room, or starts parked. It shares the source session, inherits the source context, colour, and viewport width, and gets the next available numbered label. The app refuses additional panes at the 16-live-pane limit with a status message. Only HTTP(S) URLs may open in the system browser; browser permissions remain denied.
 
+## Agent access
+
+**More app options → Agents** has the MCP and CLI configuration snippets. They contain a per-install secret; share it only with a trusted client running on this computer. If you rotate the secret, all agents are disconnected and must use the new config. The loopback port is normally stable across relaunches, but changes if the previous port is busy. If it changes, copy the config again.
+
+The approval dialog displays the name and program reported by the client, not an OS-verified identity. Choose the current workspace, another workspace, or a folder (including its descendant workspaces). The same scope applies to reads, changes, screenshots and history; moving a workspace into or out of the approved folder changes what that folder contains. Read and manage is the default. **Allow read only** limits the client to listing, opening and reading activity. **Refuse** gives it no session. Approvals last only for the connection; a revoked or ended session and an app relaunch require fresh approval. A session without an open event stream expires after about 15 minutes of inactivity. A client that closes its event stream can reconnect during a short grace period.
+
+While connected, **◆ Agents** in the app bar opens the connected list. **Pause changes** blocks management commands while allowing audited reads. **Disconnect now** revokes one session; **Disconnect all** revokes all sessions and pending approvals. If a disconnect or relaunch leaves items Taken, review and release them to Sent, or leave them Taken and use **Take back** later; an agent must not assume that reconnecting restores ownership. Turn on **Ask me before an agent archives** to approve or refuse each agent archive. This setting persists.
+
+An agent reading a finding counts as **Sent**; it never changes the reviewer note. **Taken** belongs to the connection that took the finding; only that connection can release or resolve it. **Resolved** includes the agent's reply and optional HTTP(S) link, which Lookover does not open automatically. **Archived** is separate from the state line. **Reopen**, **Take back** and **Restore** are reviewer actions and append to **History**. If a finding becomes resolved while you are typing, the editor keeps the draft and lets you save it with the resolution or save and reopen. The activity overlay shows changes since you last looked by default; filter by workspace or folder, then **Mark all as seen**. Events stay with findings until permanent deletion, and retained events are included in finding hand-offs.
+
+### MCP tools
+
+| Tool | Arguments | Permission |
+| --- | --- | --- |
+| `list_findings` | Optional `status` (`unsent`, `sent`, `taken`, `resolved`, `all`), `archive` (`active`, `archived`, `all`), `paneId`, `kind` (`element`, `general`, `all`), `query`, `limit`, `offset`. Defaults: all stages, active archive view, limit 50. | Read |
+| `get_finding` | `id`; returns finding details and available PNG as MCP image content, never a filesystem path. | Read |
+| `get_activity` | Optional `cursor` and `limit`; returns `{events, cursor}` in sequence order. Start at `0`; pass back the returned cursor to read later events. | Read |
+| `take_finding` | `id` of a Sent finding. | Manage |
+| `release_finding` | `id` of a finding this connection holds. | Manage |
+| `resolve_finding` | `id`, `reply`, optional `link`. | Manage |
+| `archive_finding` | `id`; may wait for reviewer approval. | Manage |
+
+Pagination limits are 1–100, defaulting to 50. List filters are applied before reading; a page of `unsent` findings returned by a request will already show Sent, and subsequent `unsent` requests should start at offset zero. Page offsets suit stable filters; activity cursors continue even when findings are filtered out of the approved scope. For CLI command syntax run `bun run lookover --help`. Use `LOOKOVER_SESSION_FILE` in an existing private directory for a multi-command workflow. That private file caches the opaque session ID, not the bearer. `LOOKOVER_AGENT_NAME` is optional. Do not commit the snippet, bearer or session file.
+
+The desktop endpoint uses the official `@modelcontextprotocol/sdk` for Streamable HTTP, tool schemas and session protocol handling, with application-owned loopback, approval and scope enforcement. It rejects Origin and browser site/destination headers and validates the exact `Host` and bearer. Guest sessions also cancel loopback requests to the agent port. Do not expose or tunnel this endpoint.
+
 ## Storage and exports
 
-All app-owned data lives under Electron's `app.getPath('userData')`, in the product-name directory under the platform's application-data location (see [README](../README.md#data-and-privacy)): `state.json`, `captures/`, browser session data, and `exports/`. To isolate a development or test run:
+All app-owned data lives under Electron's `app.getPath('userData')`, in the product-name directory under the platform's application-data location (see [README](../README.md#data-and-privacy)): `state.json`, `agent-access.json` (connection settings and secret), `captures/`, browser session data, and `exports/`. To isolate a development or test run:
 
 ```sh
 REVIEW_USER_DATA=/absolute/path/to/disposable-data bun run dev
@@ -88,4 +114,6 @@ Archive state persists across restart. Existing findings load as active. The bad
 
 Guest pages have no Node integration, use context isolation and sandboxing, and cannot invoke the shell's privileged IPC. Browser permission requests are denied. No certificate bypass is installed. The app does not read site credentials or cookies; Chromium alone maintains each session. Thumbnail/full-size images are served by a local `review-capture:` protocol limited to known PNG files in `captures/`, never base64 in state or IPC. Screenshots and selected page text can contain sensitive application data on non-excluded paths, so keep user data and exported files private.
 
-No synced navigation, agent execution, MCP endpoint or selector re-location after reload is included. Frames can be selected as outer elements; the picker does not inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).
+Agents get no pane sessions, live site data or page control. Finding URLs omit queries and fragments; captured text, attributes and titles stay out of the agent response. Sensitive-path findings include only reviewer notes, finding identifiers and activity/state. New screenshots mask standard form controls, editable regions, frames and other embedded content; older screenshots are not available over MCP. Other visible page information can still appear in a PNG. Never place secrets in review notes or pane context.
+
+No synced navigation, agent execution, workspace import/export, or selector re-location after reload is included. Frames can be selected as outer elements; the picker does not inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).

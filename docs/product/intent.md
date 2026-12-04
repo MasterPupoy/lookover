@@ -170,6 +170,8 @@ Existing intent (operator, 2026-12-04):
 
 > yeah, i think the first few features for agents is the management of our items, currently the only usecase i have is for agents to read my stuff and prolly create issues or send the items to my fleet etc. which i think is agent work. we just need to provide a clean interface to make the readwrite and audit of what happened  seamless
 
+Status: implemented. See [local agent access](../local-use.md#agent-access) and the [capability checklist](../capabilities.md#agent-access). Approvals are connection-only; a restart requires reapproval, and finding history persists.
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):

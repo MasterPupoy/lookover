@@ -428,7 +428,7 @@ async function start(): Promise<void> {
     agents = await AgentServer.start(root, {
       state: () => state, serial,
       commit: async next => {
-        const saved = await persist(next)
+        const saved = await persist(next).catch(() => { throw new Error('Could not save agent activity.') })
         notify({ kind: 'state', state: saved })
         return saved
       },

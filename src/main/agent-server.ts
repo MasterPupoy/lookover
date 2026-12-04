@@ -286,12 +286,17 @@ export class AgentServer {
     if (req.method !== 'POST' && req.method !== 'GET' && req.method !== 'DELETE') {
       res.setHeader('Allow', 'GET, POST, DELETE'); replyError(res, 405, 'Unsupported MCP method.'); req.resume(); return
     }
+    const epoch = this.approvalEpoch
     res.setHeader('Cache-Control', 'no-store')
     const id = req.headers['mcp-session-id']
     const peer = typeof id === 'string' ? this.peers.get(id) : undefined
     if (id !== undefined && !peer) { replyError(res, 404, 'This agent session has ended; connect again.'); req.resume(); return }
     const body = req.method === 'POST' ? await readBody(req, res) : undefined
     if (res.destroyed || res.writableEnded) return
+    if (epoch !== this.approvalEpoch) {
+      if (this.authenticated(req, res)) replyError(res, 403, 'Connect again after agent connections were reset.')
+      return
+    }
     if (peer && typeof id === 'string') {
       if (this.peers.get(id) !== peer) { replyError(res, 404, 'This agent session has ended; connect again.'); return }
       peer.lastSeen = Date.now()
@@ -323,7 +328,6 @@ export class AgentServer {
     const cancel = new AbortController()
     res.once('close', () => cancel.abort())
     const prompt: AgentPrompt = { kind: 'connect', id: randomUUID(), name: name.data, program: program.data }
-    const epoch = this.approvalEpoch
     const decision = await this.waitFor(prompt, cancel.signal)
     if (decision?.kind !== 'approve' || cancel.signal.aborted || epoch !== this.approvalEpoch || !this.endpoint) {
       replyError(res, 403, 'Agent connection was not approved.'); return
