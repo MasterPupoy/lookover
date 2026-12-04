@@ -1,5 +1,5 @@
 import './style.css'
-import { roleColours, type AppState, type ChromeState, type Finding, type FindingFilter, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
+import { roleColours, type AppState, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
 import { findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { placeInlineNote } from './inline-note'
 
@@ -41,7 +41,10 @@ function closeMenus(): void {
 }
 function positionMenu(menu: HTMLElement, anchor: HTMLElement): void {
   const rect = anchor.getBoundingClientRect()
-  menu.style.top = `${rect.bottom + 4}px`
+  const above = rect.top > innerHeight / 2
+  menu.style.top = `${above ? rect.top - 4 : rect.bottom + 4}px`
+  menu.style.transform = above ? 'translateY(-100%)' : ''
+  menu.style.maxHeight = `${above ? rect.top - 10 : innerHeight - rect.bottom - 10}px`
   menu.style.left = `${Math.max(6, Math.min(rect.right - 240, window.innerWidth - 246))}px`
 }
 function status(message: string, error = false): void {
@@ -122,9 +125,10 @@ function positionInlineNote(): void {
   const view = finding?.paneId ? views.get(finding.paneId) : undefined
   if (!finding || finding.kind !== 'element' || !view || view.element.inert) { closeInlineNote(); return }
   const rect = view.webview.getBoundingClientRect()
-  const left = Math.max(0, rect.left)
-  const top = Math.max(0, rect.top + view.webview.clientTop)
-  const bounds = { x: left, y: top, width: Math.min(innerWidth, rect.right) - left, height: Math.min(innerHeight, rect.bottom) - top }
+  const workspace = $('workspace').getBoundingClientRect()
+  const left = Math.max(workspace.left, rect.left)
+  const top = Math.max(workspace.top, rect.top + view.webview.clientTop)
+  const bounds = { x: left, y: top, width: Math.min(workspace.right, rect.right) - left, height: Math.min(workspace.bottom, rect.bottom) - top }
   if (bounds.width <= 12 || bounds.height <= 12) { closeInlineNote(); return }
   const overlay = $('inline-note')
   overlay.style.width = `${Math.min(320, bounds.width - 12)}px`
@@ -143,6 +147,10 @@ function positionInlineNote(): void {
 }
 function openInlineNote(finding: Finding): void {
   if (finding.kind !== 'element') return
+  if (inlineFinding) {
+    $<HTMLTextAreaElement>('inline-note-text').focus()
+    return
+  }
   inlineFinding = finding.id
   const overlay = $('inline-note')
   overlay.dataset.findingId = finding.id
@@ -156,6 +164,7 @@ function openInlineNote(finding: Finding): void {
 }
 const noteResize = new ResizeObserver(positionInlineNote)
 noteResize.observe($('workspace'))
+noteResize.observe($('inline-note'))
 document.addEventListener('scroll', positionInlineNote, true)
 window.addEventListener('resize', positionInlineNote)
 function renderChrome(): void {
@@ -354,17 +363,42 @@ function setViewportWidth(view: PaneView, width: Pane['width']): void {
   view.element.style.flex = width === 'fill' ? '1 0 242px' : `0 0 ${width + 2}px`
   view.element.style.width = width === 'fill' ? '' : `${width + 2}px`
 }
+function focusTarget(): string | undefined {
+  if (state.layout !== 'focus') return undefined
+  return state.panes.find(pane => !pane.hidden && pane.id === state.focusPaneId)?.id
+    ?? state.panes.find(pane => !pane.hidden)?.id
+}
+function saveLayout(layout: LayoutPreset, focusId?: string): void {
+  act(async () => {
+    try { applyState(await api.saveLayout(layout, focusId ?? state.focusPaneId)) }
+    catch (error) {
+      $<HTMLSelectElement>('layout-preset').value = state.layout
+      throw error
+    }
+  })
+}
 function renderPanes(): void {
   for (const [id, view] of views) {
     if (!state.panes.some(pane => pane.id === id)) { noteResize.unobserve(view.webview); view.element.remove(); views.delete(id) }
   }
   $('empty').hidden = state.panes.length > 0
+  const columns = state.layout === 'columns'
+  const focused = focusTarget()
+  document.body.dataset.layout = state.layout
+  $<HTMLSelectElement>('layout-preset').value = state.layout
   $<HTMLButtonElement>('add-pane').disabled = state.panes.length >= 16
-  $('pane-chips').replaceChildren()
+  const focusedChip = (document.activeElement as HTMLElement | null)?.dataset.paneChip
+  const focusStrip = $('focus-strip')
+  focusStrip.hidden = state.layout !== 'focus' || !$('app-header').hidden
+  focusStrip.replaceChildren()
+  const chips = $('pane-chips')
+  chips.replaceChildren()
+  const paneChips = focusStrip.hidden ? chips : focusStrip
   for (const [index, pane] of state.panes.entries()) {
     const view = views.get(pane.id) ?? createPane(pane)
+    const parked = pane.hidden || (state.layout === 'focus' && pane.id !== focused)
     const wasHidden = view.element.classList.contains('minimized')
-    if (pane.hidden && !wasHidden) {
+    if (parked && !wasHidden) {
       view.hiddenWidth = Math.round(view.webview.getBoundingClientRect().width) || (typeof pane.width === 'number' ? pane.width : 390)
       view.hiddenHeight = view.element.getBoundingClientRect().height || Math.max(240, $('workspace').clientHeight)
     }
@@ -377,32 +411,36 @@ function renderPanes(): void {
     view.context.textContent = pane.context
     view.context.hidden = !pane.context
     view.element.style.order = String(index * 2)
-    view.element.classList.toggle('minimized', pane.hidden)
-    view.element.inert = pane.hidden
-    if (pane.hidden) {
+    view.element.classList.toggle('minimized', parked)
+    view.element.inert = parked
+    if (parked) {
       view.menu.hidePopover()
       view.element.setAttribute('aria-hidden', 'true')
       view.element.style.height = `${view.hiddenHeight}px`
-      setViewportWidth(view, typeof pane.width === 'number' ? pane.width : view.hiddenWidth)
-      // The app-bar chip restores this same article and its live guest.
+      setViewportWidth(view, view.hiddenWidth)
     } else {
       view.element.removeAttribute('aria-hidden')
       view.element.style.height = ''
       const draggingWidth = resize?.leftId === pane.id ? resize.left : resize?.rightId === pane.id ? resize.right : pane.width
-      setViewportWidth(view, draggingWidth)
+      setViewportWidth(view, columns ? draggingWidth : 'fill')
     }
     const custom = typeof pane.width === 'number' && ![390, 768, 1280].includes(pane.width)
     view.width.options[4].textContent = custom ? `${pane.width} · Custom` : 'Custom…'
-    view.width.value = custom ? 'custom' : String(pane.width)
+    view.width.value = columns ? (custom ? 'custom' : String(pane.width)) : 'fill'
+    view.width.disabled = !columns
+    view.width.title = columns ? 'Viewport width' : 'Viewport widths apply in Columns layout'
     const chip = button('', () => {
       if (pane.hidden) updatePane(pane.id, { hidden: false })
+      else if (state.layout === 'focus') saveLayout('focus', pane.id)
       else {
         view.element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        if (state.chrome.toolbarsHidden) view.webview.focus()
+        if (state.chrome.toolbarsHidden && !state.chrome.zen) view.webview.focus()
         else view.menuToggle.focus({ preventScroll: true })
       }
     }, pane.hidden ? `Restore ${pane.label}` : `Focus ${pane.label}`)
     chip.className = `pane-chip${pane.hidden ? ' is-hidden' : ''}`
+    chip.dataset.paneChip = pane.id
+    if (pane.id === focused) chip.setAttribute('aria-current', 'true')
     chip.style.setProperty('--role-colour', pane.colour)
     chip.title = `${pane.label}${pane.hidden ? ' · hidden' : ''}${pane.context ? ` · ${pane.context}` : ''}`
     const dot = document.createElement('span')
@@ -412,7 +450,8 @@ function renderPanes(): void {
     chipLabel.className = 'chip-label'
     chipLabel.textContent = `${pane.label}${pane.hidden ? ' · hidden' : ''}`
     chip.append(dot, chipLabel)
-    $('pane-chips').append(chip)
+    paneChips.append(chip)
+    if (pane.id === focusedChip) chip.focus({ preventScroll: true })
   }
   if (!resize) renderGaps()
 }
@@ -435,6 +474,7 @@ function resizedWidths(left: number, right: number, delta: number): [number, num
 function renderGaps(): void {
   const focusedGap = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.gapId : undefined
   for (const gap of document.querySelectorAll('.pane-gap')) gap.remove()
+  if (state.layout !== 'columns') return
   const visible = state.panes.filter(pane => !pane.hidden)
   for (let index = 0; index < visible.length - 1; index++) {
     const leftPane = visible[index]
@@ -684,6 +724,7 @@ function send(kind: 'copy' | 'export'): void {
 }
 $('add-pane').addEventListener('click', () => openPane())
 $('first-pane').addEventListener('click', () => openPane())
+$('layout-preset').addEventListener('change', event => saveLayout((event.currentTarget as HTMLSelectElement).value as LayoutPreset))
 for (const close of document.querySelectorAll<HTMLButtonElement>('[data-close]')) {
   close.addEventListener('click', () => $<HTMLDialogElement>(close.dataset.close!).close())
 }

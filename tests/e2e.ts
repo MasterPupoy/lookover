@@ -9,7 +9,7 @@ import type { Finding } from '../src/shared/model'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const server = createServer((request, response) => {
-  const url = new URL(request.url || '/', 'http://127.0.0.1')
+  const url = new URL(request.url || '/', 'http://app.example.test')
   const role = /(?:^|; )role=(admin|viewer)(?:;|$)/.exec(request.headers.cookie || '')?.[1] || 'anonymous'
   const loginRole = url.searchParams.get('as')
   if (url.pathname === '/login' && (loginRole === 'admin' || loginRole === 'viewer')) {
@@ -33,12 +33,12 @@ server.listen(0, '127.0.0.1', listening.resolve)
 await listening.promise
 const address = server.address()
 assert(address && typeof address !== 'string')
-const base = `http://127.0.0.1:${address.port}`
+const base = `http://app.example.test:${address.port}`
 let application: ElectronApplication | undefined
 let page!: Page
 async function launch(): Promise<void> {
   application = await _electron.launch({
-    args: [resolve('out/main/index.js')],
+    args: [resolve('out/main/index.js'), '--host-resolver-rules=MAP app.example.test 127.0.0.1', '--no-proxy-server'],
     env: { ...process.env, REVIEW_USER_DATA: userData, ELECTRON_RENDERER_URL: '' },
     timeout: 20000
   })
@@ -202,6 +202,7 @@ try {
       () => window.review.saveSensitivePaths([...before.sensitivePaths, '/injected-sensitive']),
       () => window.review.editFinding(before.findings[0].id, 'Injected failed note'),
       () => window.review.deleteFinding(before.findings[0].id),
+      () => window.review.saveLayout('grid', null),
       () => window.review.exportBatch()
     ]
     const rejected: boolean[] = []
@@ -210,7 +211,7 @@ try {
     }
     return { rejected, state: (await window.review.load()).state }
   })
-  assert.deepEqual(failedWrites.rejected, [true, true, true, true, true])
+  assert.deepEqual(failedWrites.rejected, [true, true, true, true, true, true])
   assert.deepEqual(failedWrites.state, beforeFailure)
   assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), storedBeforeFailure)
   await pickElement(0, '#action')
@@ -621,6 +622,163 @@ try {
   await relaunchedDraft.waitFor()
   assert((await relaunchedDraft.textContent())?.includes('Archived '))
   console.log('PASS permanent delete removes capture PNG but preserves exports; archive state survives relaunch with Active as default')
+  // Inline notes retain captures on dismissal and stay inside the picked guest.
+  await page.locator('#filter-archive').selectOption('active')
+  await mkdir('/tmp/lookover-slice5', { recursive: true })
+  const screenshot = (name: string) => page.screenshot({
+    path: join('/tmp/lookover-slice5', `${name}.png`),
+    mask: [page.locator('#export-path')],
+    maskColor: '#141d29'
+  })
+  for (const index of [2, 3]) await page.locator('.pane').nth(index).getByLabel('Viewport width').selectOption('fill')
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes.slice(2).every(pane => pane.width === 'fill')))
+  const proofPane = page.locator('.pane').nth(0)
+  await proofPane.getByRole('textbox', { name: 'Page URL' }).fill(base)
+  await proofPane.getByRole('textbox', { name: 'Page URL' }).press('Enter')
+  const proofIds = await guestIds()
+  await waitRole(proofIds[0], 'admin')
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('location.pathname === "/" && !!document.querySelector("#action")'))
+  await proofPane.getByLabel('Viewport width').selectOption('fill')
+  await pickElement(0, '#action')
+  const inline = page.locator('#inline-note')
+  await inline.waitFor({ state: 'visible' })
+  const regularFinding = await inline.getAttribute('data-finding-id')
+  assert(regularFinding)
+  assert.equal(await inline.getAttribute('data-pane-id'), (await page.evaluate(async () => (await window.review.load()).state)).panes[0].id)
+  const assertInlineBounds = async (selector: string, flipped: boolean): Promise<void> => {
+    const guest = await page.locator('webview').first().boundingBox()
+    const note = await inline.boundingBox()
+    const target = await guestValue(proofIds[0], `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height } })()`) as { x: number, y: number, width: number, height: number }
+    assert(guest && note && guest.width > 0 && guest.height > 0 && note.width > 0 && note.height > 0)
+    assert(note.x >= guest.x - 1 && note.y >= guest.y - 1 && note.x + note.width <= guest.x + guest.width + 1 && note.y + note.height <= guest.y + guest.height + 1, 'Inline note must be clamped to guest bounds')
+    if (flipped) assert(note.y + note.height <= guest.y + target.y + 1, 'Inline note must flip above a bottom-edge target')
+    else assert(note.y >= guest.y + target.y + target.height - 1 || note.y + note.height <= guest.y + target.y + 1 ||
+      note.x >= guest.x + target.x + target.width - 1 || note.x + note.width <= guest.x + target.x + 1, 'Inline note must be next to the target')
+  }
+  await assertInlineBounds('#action', false)
+  await screenshot('inline-note')
+  await page.locator('#inline-note-text').fill('Inline shortcut proof')
+  const notePaneWidth = (await proofPane.boundingBox())!.width
+  await page.locator('#collapse-findings').click()
+  await page.waitForFunction(width => document.querySelector('.pane')!.getBoundingClientRect().width > width, notePaneWidth)
+  assert.equal(await page.locator('#inline-note-text').inputValue(), 'Inline shortcut proof')
+  await assertInlineBounds('#action', false)
+  await page.locator('#expand-findings').click()
+  await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  await page.locator('#inline-note-text').focus()
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Enter`)
+  await inline.waitFor({ state: 'hidden' })
+  await page.waitForFunction(id => window.review.load().then(({ state }) => state.findings.find(finding => finding.id === id)?.note === 'Inline shortcut proof'), regularFinding)
+  await proofPane.getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  await pickElement(0, '#edge-action')
+  await inline.waitFor({ state: 'visible' })
+  const keptFinding = await inline.getAttribute('data-finding-id')
+  assert(keptFinding && keptFinding !== regularFinding)
+  await assertInlineBounds('#edge-action', true)
+  await screenshot('inline-note-390')
+  await page.locator('#inline-note-keep').click()
+  await inline.waitFor({ state: 'hidden' })
+  assert.equal((await page.evaluate(async id => (await window.review.load()).state.findings.find(finding => finding.id === id), keptFinding))?.note, '')
+  await pickElement(0, '#action')
+  await inline.waitFor({ state: 'visible' })
+  const escapedFinding = await inline.getAttribute('data-finding-id')
+  assert(escapedFinding && escapedFinding !== keptFinding)
+  await page.locator('#inline-note-text').fill('Discard this draft')
+  await page.keyboard.press('Escape')
+  await inline.waitFor({ state: 'hidden' })
+  assert.equal((await page.evaluate(async id => (await window.review.load()).state.findings.find(finding => finding.id === id), escapedFinding))?.note, '')
+  await proofPane.getByLabel('Viewport width').selectOption('fill')
+
+  // Zen shortcut respects the guest/shell Escape boundary and existing chrome preferences.
+  const chromeBeforeZen = (await page.evaluate(async () => (await window.review.load()).state)).chrome
+  await guestValue(proofIds[0], `window.escapeSeen = false; document.addEventListener('keydown', event => { if (event.key === 'Escape') window.escapeSeen = true })`)
+  await application!.evaluate(({ webContents }, data) => {
+    const guest = webContents.fromId(data.id)!
+    guest.focus()
+    const modifiers: ('meta' | 'control' | 'shift')[] = [data.mac ? 'meta' : 'control', 'shift']
+    guest.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers })
+    guest.sendInputEvent({ type: 'keyUp', keyCode: 'Enter', modifiers })
+  }, { id: proofIds[0], mac: process.platform === 'darwin' })
+  await page.waitForFunction(() => document.body.classList.contains('zen'))
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.chrome.zen))
+  for (const selector of ['.zen-pill', '#zen-count', '#zen-copy', '#zen-open-findings', '#exit-zen']) assert(await page.locator(selector).first().isVisible())
+  await application!.evaluate(({ webContents }, id) => {
+    const guest = webContents.fromId(id)!
+    guest.focus()
+    guest.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    guest.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  }, proofIds[0])
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag).executeJavaScript('window.escapeSeen') === true)
+  assert(await page.locator('body').evaluate(element => element.classList.contains('zen')))
+  const zenGuestBounds = await page.locator('webview').first().boundingBox()
+  await page.locator('#zen-open-findings').click()
+  await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  assert.deepEqual(await page.locator('webview').first().boundingBox(), zenGuestBounds, 'Zen rail must overlay without resizing guests')
+  await page.locator('#collapse-findings').click()
+  await screenshot('zen')
+  await page.locator('#exit-zen').focus()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.body.classList.contains('zen'))
+  await page.waitForFunction(() => window.review.load().then(({ state }) => !state.chrome.zen))
+  const chromeAfterZen = (await page.evaluate(async () => (await window.review.load()).state)).chrome
+  assert.deepEqual({ ...chromeAfterZen, zen: false }, { ...chromeBeforeZen, zen: false })
+
+  // Layout changes retain original webContents and document state, including parked guests.
+  const layoutIds = await guestIds()
+  await waitRole(layoutIds[0], 'admin')
+  for (const id of layoutIds.slice(1)) await waitRole(id, 'viewer')
+  for (const [index, id] of layoutIds.entries()) await guestValue(id, `window.layoutMarker = ${JSON.stringify(`original-${index}`)}`)
+  const widthsBeforeLayouts = (await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.width)
+  const assertLiveGuests = async (): Promise<void> => {
+    assert.deepEqual(await guestIds(), layoutIds)
+    for (const [index, id] of layoutIds.entries()) assert.equal(await guestValue(id, 'window.layoutMarker'), `original-${index}`)
+  }
+  await page.locator('#layout-preset').selectOption('grid')
+  await page.waitForFunction(() => document.body.dataset.layout === 'grid')
+  await page.waitForFunction(() => {
+    const rects = [...document.querySelectorAll('webview')].map(element => element.getBoundingClientRect())
+    return rects.length >= 4 && rects.every(rect => rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight) && rects[0].top === rects[1].top && rects[2].top > rects[0].top
+  })
+  await assertLiveGuests()
+  await screenshot('grid')
+  await page.locator('#layout-preset').selectOption('focus')
+  await page.waitForFunction(() => document.body.dataset.layout === 'focus')
+  await page.getByRole('button', { name: 'Focus Viewer', exact: true }).click()
+  const focusedId = (await page.evaluate(async () => (await window.review.load()).state)).panes[1].id
+  await page.waitForFunction(id => window.review.load().then(({ state }) => state.layout === 'focus' && state.focusPaneId === id), focusedId)
+  await page.waitForFunction(() => {
+    const rect = document.querySelectorAll('webview')[1].getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+  })
+  await assertLiveGuests()
+  assert(await page.locator('webview').evaluateAll(views => views.every((view, index) => {
+    const bounds = view.getBoundingClientRect()
+    return bounds.width > 0 && bounds.height > 0 && (index === 1 ? bounds.left >= 0 : bounds.right < 0)
+  })), 'Only the focused guest is on-screen; all parked guests retain their boxes')
+  await screenshot('focus')
+  await page.locator('#layout-preset').selectOption('columns')
+  await page.waitForFunction(() => document.body.dataset.layout === 'columns')
+  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.width), widthsBeforeLayouts)
+  await assertLiveGuests()
+  await page.locator('#layout-preset').selectOption('focus')
+  await page.waitForFunction(id => window.review.load().then(({ state }) => state.layout === 'focus' && state.focusPaneId === id), focusedId)
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-zen').click()
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.chrome.zen && state.layout === 'focus'))
+  await application!.close(); application = undefined
+  await launch()
+  const restoredLayout = (await page.evaluate(async () => (await window.review.load()).state))
+  assert.equal(restoredLayout.layout, 'focus')
+  assert.equal(restoredLayout.focusPaneId, focusedId)
+  assert.equal(restoredLayout.chrome.zen, true)
+  assert(await page.locator('body').evaluate(element => element.classList.contains('zen') && element.dataset.layout === 'focus'))
+  assert(await page.locator('#focus-strip').isVisible())
+  await page.locator('#exit-zen').click()
+  await page.waitForFunction(() => !document.body.classList.contains('zen'))
+  await page.locator('#layout-preset').selectOption('columns')
+  await page.waitForFunction(() => document.body.dataset.layout === 'columns')
+  console.log('PASS inline notes at Fill and 390px, zen guest/shell keys and mouse exit, live layout presets and relaunch persistence')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]

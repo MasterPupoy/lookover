@@ -13,6 +13,7 @@
     <button id="add-pane">+ Pane</button>
     <span id="status" role="status" aria-live="polite">Loading…</span>
     <nav id="chrome-controls" aria-label="View controls">
+      <select id="layout-preset" aria-label="Pane layout" title="Pane layout"><option value="columns">Columns</option><option value="grid">Grid</option><option value="focus">Focus</option></select>
       <button id="toggle-toolbars" title="Cmd/Ctrl+Shift+B" aria-label="Hide pane toolbars">Toolbars</button>
       <button id="toggle-findings" title="Cmd/Ctrl+Shift+F" aria-label="Hide findings">Findings <span id="findings-toggle-count" class="count">0</span></button>
       <button id="app-more" aria-label="More app options" aria-expanded="false" popovertarget="app-menu">⋯</button>
@@ -24,6 +25,7 @@
     </div>
   </header>
   <button id="restore-topbar" aria-label="Show top bar" title="Show top bar · Cmd/Ctrl+Shift+T" hidden>Show top bar</button>
+  <nav id="focus-strip" aria-label="Focus layout panes" hidden></nav>
   <main>
     <section id="workspace" aria-label="Review panes"><div id="empty"><h2>Compare your roles side by side</h2><p>Add a pane for each role, then sign in directly on the page.<br>Sessions stay separate and survive restarting the app.</p><button id="first-pane" class="primary">Add your first pane</button></div></section>
     <aside id="findings-sidebar" aria-label="Findings queue">

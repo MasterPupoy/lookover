@@ -5,6 +5,7 @@ const api: ReviewAPI = {
   load: () => ipcRenderer.invoke('review:load'),
   savePanes: (panes, revision) => ipcRenderer.invoke('review:panes', panes, revision),
   saveChrome: chrome => ipcRenderer.invoke('review:chrome', chrome),
+  saveLayout: (layout, focusPaneId) => ipcRenderer.invoke('review:layout', layout, focusPaneId),
   associateGuest: (paneId, guestId) => ipcRenderer.invoke('review:associate', paneId, guestId),
   openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),

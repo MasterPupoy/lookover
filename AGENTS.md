@@ -21,8 +21,8 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 - `bun run build` — build main, preloads and renderer into `out/`.
 - `bun run dist` — build and package the current platform into ignored `dist/`; configuration is in `electron-builder.yml`.
 - `bun run typecheck` — TypeScript checks.
-- `bun run test` — selectors, sensitive paths, role-colour migration/assignment, archive/send-set/filter rules and export/copy rendering unit tests.
-- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data; covers sessions, notes, copy/export, archive/restore/permanent deletion, compact layout/guest-area ratios, role colours and chrome shortcuts. Saves fixture screenshots in `/tmp/rg-slice4/`. Run `build` first.
+- `bun run test` — unit tests for selectors, sensitivity, state migration, filtering/export and inline note placement.
+- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data. Covers sessions, inline notes, copy/export, archive, guest-area ratios, role colours, zen and layout changes without reloading guests. Saves fixture screenshots in `/tmp/lookover-slice5/`. Run `build` first.
   On a 1440×900 macOS display, the e2e's temporary app uses simple fullscreen to obtain a true 1440×900 content viewport rather than losing 25px to the menu bar.
 
 ## Entry points

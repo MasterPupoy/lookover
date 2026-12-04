@@ -29,7 +29,7 @@ body.mac .app-header { padding-left: 80px; }
 #status.error { color: #ffbcac; }
 #restore-topbar { position: fixed; right: 60px; top: 4px; z-index: 10; font-size: 11px; opacity: .9; }
 .popup-menu { position: fixed; inset: auto; margin: 0; width: 240px; max-width: calc(100vw - 12px); padding: 5px; color: #e8edf4; background: #1b2533; border: 1px solid #526079; border-radius: 7px; box-shadow: 0 5px 18px #0006; }
-.popup-menu:popover-open { display: flex; flex-direction: column; gap: 4px; }
+.popup-menu:popover-open { display: flex; flex-direction: column; gap: 4px; overflow: auto; }
 .popup-menu button { text-align: left; }
 .menu-context { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; font-size: 12px; padding: 5px; margin: 0; color: #b8cde9; }
 .menu-forward, .menu-small-navigation { display: none; }
@@ -117,6 +117,13 @@ body.zen .menu-forward, body.zen .menu-small-navigation { display: block; }
 body.zen #findings-sidebar { position: fixed; z-index: 3; width: 300px; top: 8px; bottom: 54px; right: 8px; box-shadow: 0 5px 18px #0006; }
 #zen-findings { position: fixed; z-index: 3; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 5px; background: #1b2533; border: 1px solid #526079; border-radius: 8px; }
 #zen-status { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; color: #ffbcac; }
+#layout-preset { height: 26px; font-size: 12px; padding: 0 4px; }
+#focus-strip { display: flex; flex: none; overflow: auto; gap: 4px; padding: 5px 8px; background: #101720; }
+body.zen #focus-strip { position: fixed; z-index: 3; bottom: 8px; left: 8px; max-width: calc(100% - 380px); border: 1px solid #334156; border-radius: 8px; }
+.pane-chip[aria-current=true] { background: #374b65; }
+body[data-layout=grid] #workspace { display: grid; grid-auto-rows: minmax(240px, 1fr); gap: 6px; }
+body[data-layout=grid] #workspace:has(.pane:not(.minimized) ~ .pane:not(.minimized)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body[data-layout=grid] .pane:not(.minimized) { min-width: 0; }
 @container (max-width: 520px) {
   .pane-context, .pane-forward { display: none; }
   .menu-forward { display: block; }

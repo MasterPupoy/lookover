@@ -94,11 +94,11 @@ Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-pic
 
 Role colour is the one new piece of state Part 1 needs: each pane gets a colour from a fixed palette, assigned at creation as the next unused one (existing panes migrate in order), changeable in Edit; panes opened from links take their source pane's colour.
 
-**Part 2, in progress (one behaviour per commit):**
+**Part 2 (implemented):**
 
 6. **Inline note (done):** after picking, the note box appears next to the picked element (in the shell, overlaid on the pane; nothing injected into the guest) instead of the modal. Cmd/Ctrl+Enter saves; "Keep without note" or Escape closes it and keeps the finding. The box flips/clamps within the pane, including at 390px.
 7. **Zen mode (done):** hides the app bar, pane toolbars and rail so panes run edge to edge. Each pane keeps a small floating pill (role, Pick, menu). The corner controls show the unsent count, copy findings, open an overlay rail or exit zen. Enter from More. Escape exits when focus is in the shell, after dismissing any open transient UI; inside a page, Escape stays with the page. Cmd/Ctrl+Shift+Enter toggles zen from either surface. The zen preference persists independently of other chrome settings.
-8. **Layout switch** in the app bar: Columns (current), Grid (2×2 for 3–4 panes), Focus (one large pane, the others small). Layouts are CSS only: live webviews are never moved in the DOM or re-created.
+8. **Layout switch (done):** Columns, Grid (2×2 for 3–4 panes), or Focus (one large pane with the others reachable by role chips). Preset and focused pane survive restart. Layouts are CSS only: live webviews stay attached and out-of-focus panes are parked offscreen.
 
 Unchanged: every existing feature and the Cmd/Ctrl+Shift+F/T/B shortcuts.
 

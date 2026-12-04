@@ -58,6 +58,7 @@ export interface ChromeState {
   toolbarsHidden: boolean
   zen: boolean
 }
+export type LayoutPreset = 'columns' | 'grid' | 'focus'
 export interface AppState {
   revision: number
   panes: Pane[]
@@ -65,6 +66,8 @@ export interface AppState {
   sensitivePaths: string[]
   lastExport: string | null
   chrome: ChromeState
+  layout: LayoutPreset
+  focusPaneId: string | null
 }
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
@@ -75,6 +78,7 @@ export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
   savePanes(panes: Pane[], revision: number): Promise<AppState>
   saveChrome(chrome: ChromeState): Promise<AppState>
+  saveLayout(layout: LayoutPreset, focusPaneId: string | null): Promise<AppState>
   associateGuest(paneId: string, guestId: number): Promise<void>
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>

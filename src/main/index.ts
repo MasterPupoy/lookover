@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName, sensitivePageUrl } from '../shared/logic'
 import type { AppState, ChromeState, ElementFinding, ExportPane, Finding, LinkAction, Pane, ReviewEvent, Selection } from '../shared/model'
-import { batchIdsSchema, chromeSchema, panesSchema, pathsSchema, selectionSchema, stateSchema } from '../shared/schema'
+import { batchIdsSchema, chromeSchema, focusPaneIdSchema, layoutSchema, panesSchema, pathsSchema, selectionSchema, stateSchema } from '../shared/schema'
 import { productName } from '../../package.json'
 
 app.setName(productName)
@@ -305,12 +305,20 @@ async function start(): Promise<void> {
       notify({ kind: 'state', state })
       throw new Error('Panes changed in another action. Try again.')
     }
-    return persist({ ...state, panes: panesSchema.parse(value) })
+    const panes = panesSchema.parse(value)
+    const focusPaneId = panes.some(pane => pane.id === state.focusPaneId) ? state.focusPaneId : null
+    return persist({ ...state, panes, focusPaneId })
   })
   handle('review:chrome', async value => {
     const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
     if (process.platform === 'darwin') window.setWindowButtonVisibility(!next.chrome.zen)
     return next
+  })
+  handle('review:layout', async (rawLayout, rawFocusPaneId) => {
+    const layout = layoutSchema.parse(rawLayout)
+    const focusPaneId = focusPaneIdSchema.parse(rawFocusPaneId)
+    if (focusPaneId !== null && !state.panes.some(pane => pane.id === focusPaneId)) throw new Error('This pane has been removed.')
+    return persist({ ...state, layout, focusPaneId })
   })
   handle('review:associate', async (paneId, guestId) => {
     const pane = state.panes.find(pane => pane.id === paneId)

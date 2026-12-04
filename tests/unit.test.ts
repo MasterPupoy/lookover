@@ -140,6 +140,24 @@ describe('zen chrome state', () => {
   })
 })
 
+describe('layout state', () => {
+  test('defaults old profiles to Columns with no selected pane', () => {
+    const { layout, focusPaneId, ...legacy } = initialState()
+    expect(layout).toBe('columns')
+    expect(focusPaneId).toBeNull()
+    expect(stateSchema.parse(legacy)).toEqual(initialState())
+  })
+
+  test('round-trips named presets and rejects unknown names', () => {
+    for (const layout of ['columns', 'grid', 'focus'] as const) {
+      const state = { ...initialState(), layout, focusPaneId: 'reviewer' }
+      expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
+    }
+    expect(() => stateSchema.parse({ ...initialState(), layout: 'custom' })).toThrow()
+    expect(() => stateSchema.parse({ ...initialState(), focusPaneId: '../pane' })).toThrow()
+  })
+})
+
 describe('slice two export and migration', () => {
   const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: 'current context', colour: roleColours[0] }
   const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp: finding.timestamp }
