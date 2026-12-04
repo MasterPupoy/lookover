@@ -41,6 +41,7 @@ Explore:
 - Focus indication: which pane is "current", visible at a glance, including in zen mode.
 - Discoverability: a key hint overlay or cheat sheet; whether letter hints (as in browser extensions like Vimium) help with picking panes or elements.
 - Mouse parity: everything doable by keyboard stays doable by mouse.
+- **Opt-in:** keyboard shortcuts, and the modal workspace mode above all, are off by default so testers and QA people who don't use shortcuts never trigger them by accident (and the pages under test keep their own keys). Design where a reviewer turns them on (a Keyboard setting, perhaps a one-time hint), whether modal mode is a separate switch from ordinary shortcuts, and how a reviewer learns the keys once enabled.
 
 ### 2. Workspaces and folders
 
