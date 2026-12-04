@@ -10,6 +10,7 @@ import type { Finding } from '../src/shared/model'
 import { tileIds } from '../src/shared/tiling'
 import { assertGuestIsolation, assertLocalRequests, listenForGuestPreferences, proofFixture, withSelfSignedFixture } from './e2e-boundaries'
 import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
+import { proveWorkspaces } from './e2e-workspaces'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const server = createServer((request, response) => {
@@ -40,7 +41,8 @@ server.listen(0, '127.0.0.1', listening.resolve)
 await listening.promise
 const address = server.address()
 assert(address && typeof address !== 'string')
-const base = `http://app.example.test:${address.port}`
+const { port } = address
+const base = `http://app.example.test:${port}`
 let application: ElectronApplication | undefined
 let page!: Page
 async function launch(data = userData, networkLog?: string): Promise<void> {
@@ -229,10 +231,10 @@ async function exerciseShortcuts(id: number, focus: 'shell' | 'guest'): Promise<
   }
 }
 
-try {
+async function proveExistingFixture(): Promise<void> {
   const proofData = join(userData, 'proofs')
   const networkLog = join(userData, 'requests.json')
-  const proofOrigin = `http://127.0.0.1:${address.port}`
+  const proofOrigin = `http://127.0.0.1:${port}`
   await launch(proofData, networkLog)
   await listenForGuestPreferences(application!)
   await addPaneAt('Boundary fixture', `${proofOrigin}/proof`)
@@ -1084,24 +1086,27 @@ try {
   assert((await bounds(0)).y > (await bounds(1)).y && (await bounds(2)).x > (await bounds(1)).x)
   console.log('PASS tiling presets and a custom tree survive relaunch')
 
-  const { tiling: _, ...oldState } = await stateNow()
+  const oldState = await stateNow()
   await application!.close(); application = undefined
   const oldPanes = oldState.panes.map((pane, index) => ({ ...pane, hidden: index === 2 }))
+  const { revision, sensitivePaths, lastExport, chrome } = oldState
   await writeFile(join(userData, 'state.json'), JSON.stringify({
-    ...oldState, panes: oldPanes, layout: 'focus', focusPaneId: IDs[1], chrome: { ...oldState.chrome, zen: false }
+    revision, sensitivePaths, lastExport, panes: oldPanes, layout: 'focus', focusPaneId: IDs[1], chrome: { ...chrome, zen: false },
+    findings: oldState.findings.map(({ workspaceId: _workspaceId, ...finding }) => finding)
   }))
   await launch()
   const migrated = await stateNow()
   assert.deepEqual(migrated.panes, oldState.panes)
-  assert.deepEqual(migrated.findings, oldState.findings)
+  assert.deepEqual(migrated.findings, oldState.findings.map(finding => ({ ...finding, workspaceId: migrated.activeWorkspaceId })))
+  assert.deepEqual(migrated.workspaces.map(item => [item.id, item.name]), [[migrated.activeWorkspaceId, 'My workspace']])
   assert.deepEqual(tileIds(migrated.tiling.root), [IDs[0], IDs[1], IDs[3]])
   assert.equal(migrated.tiling.current, IDs[1])
   assert.equal(migrated.tiling.maximised, IDs[1])
   assert(await page.getByRole('button', { name: 'Restore Viewer 3', exact: true }).isVisible())
   await waitRole((await guestIds())[1], 'viewer')
   const migratedFile = JSON.parse(await readFile(join(userData, 'state.json'), 'utf8'))
-  assert.deepEqual(migratedFile.tiling, migrated.tiling)
-  assert(!('layout' in migratedFile) && !('hidden' in migratedFile.panes[2]))
+  assert.deepEqual(migratedFile.workspaces[0].tiling, migrated.tiling)
+  assert(!('layout' in migratedFile) && !('panes' in migratedFile) && !('hidden' in migratedFile.workspaces[0].panes[2]))
   console.log('PASS legacy pane order, parking, widths, focus, findings and login migrate to a stored split tree')
 
   await paneMenu(1, 'Split right')
@@ -1345,6 +1350,21 @@ try {
     try { await window.review.openLink(template.id, template.startUrl, 'pane'); return false } catch { return true }
   })
   assert(capResult, 'Opening a link beyond the pane cap must be rejected')
+  await application!.close(); application = undefined
+}
+
+try {
+  if (!process.argv.includes('--workspaces')) await proveExistingFixture()
+  const workspacesData = join(userData, 'workspace-library')
+  await launch(workspacesData)
+  await proveWorkspaces({
+    page: () => page, app: () => application!, data: workspacesData, base,
+    addPaneAt, guestIds, guestValue, waitRole, annotate, nativeKey,
+    relaunch: async () => {
+      await application!.close(); application = undefined
+      await launch(workspacesData)
+    }
+  })
   console.log('PASS e2e complete (temporary userData only)')
 } finally {
   if (application) await application.close()

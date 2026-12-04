@@ -318,7 +318,8 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
     findings.push(redactSensitiveFinding({ ...finding, screenshot, exportedAt }))
   }
   const prepared = prepareExport(findings, state.workspaces.flatMap(item => item.panes))
-  const source = { schemaVersion: 2, exportedAt, scope: label, ...prepared }
+  const scopeName = scope.kind === 'workspace' ? `Workspace: ${label}` : scope.kind === 'folder' ? `Folder: ${label}` : label
+  const source = { schemaVersion: 2, exportedAt, scope: scopeName, ...prepared }
   await writeFile(join(folder, 'findings.json'), JSON.stringify(source, null, 2), { mode: 0o600 })
   await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes, source.scope), { mode: 0o600 })
   if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes, source.scope))

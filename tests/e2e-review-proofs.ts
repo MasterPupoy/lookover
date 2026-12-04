@@ -109,7 +109,7 @@ export async function proveReview({ app, page, origin, data, guest, pointer, ann
     copies.push(copy)
   }
   await page.locator('#export').click()
-  await page.getByText('Batch exported. Markdown, JSON and PNGs are saved; findings marked sent.', { exact: true }).waitFor()
+  await page.getByText('Batch exported · Workspace: My workspace. Markdown, JSON and PNGs are saved; findings marked sent.', { exact: true }).waitFor()
   const beforeEdit = await state()
   const folder = beforeEdit.lastExport!
   const json = await readFile(join(folder, 'findings.json'), 'utf8')
