@@ -2,6 +2,7 @@ import './style.css'
 import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
 import { copyPane, findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
+import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
 import { placeInlineNote } from './inline-note'
 
 declare global { interface Window { review: ReviewAPI } }
@@ -28,14 +29,23 @@ interface PaneView {
   url: HTMLInputElement
   width: HTMLSelectElement
   pick: HTMLButtonElement
+  back: HTMLButtonElement
+  forward: HTMLButtonElement
+  reload: HTMLButtonElement
   lastBox: Box
 }
 const views = new Map<string, PaneView>()
 let splitRequest: { id: string; direction: Direction } | undefined
+let workspaceMode = false
+let modeOrigin: string | null = null
+let urlPane: string | null = null
+type ChoiceOption = [label: string, action: () => void, key?: string]
 let splitErrorTimer: ReturnType<typeof setTimeout>
 const workspace = $('workspace')
 const directions = [['left', 'Left'], ['below', 'Down'], ['above', 'Up'], ['right', 'Right']] as const
-document.body.classList.toggle('mac', /Mac/i.test(navigator.platform))
+const mac = /Mac/i.test(navigator.platform)
+document.body.classList.toggle('mac', mac)
+const formatChord = (chord: string) => `${mac ? 'Cmd' : 'Ctrl'}+${chord}`
 const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
 for (const [index, colour] of roleColours.entries()) {
   $<HTMLSelectElement>('pane-colour').add(new Option(colourNames[index], colour))
@@ -187,6 +197,10 @@ function renderChrome(): void {
   renderFindingsChrome()
   $('toggle-keyboard-shortcuts').setAttribute('aria-pressed', String(keyboardShortcuts))
   $('keyboard-shortcut-state').textContent = keyboardShortcuts ? 'On' : 'Off'
+  $('toggle-workspace-shortcuts').setAttribute('aria-pressed', String(state.chrome.workspaceShortcuts))
+  $('workspace-shortcut-state').textContent = state.chrome.workspaceShortcuts ? 'On' : 'Off'
+  $('change-workspace-chord').querySelector('kbd')!.textContent = formatChord(state.chrome.workspaceChord)
+  renderWorkspaceMode()
   for (const [id, chord] of [
     ['toggle-toolbars', 'B'], ['toggle-findings', 'F'], ['toggle-topbar', 'T'],
     ['restore-topbar', 'T'], ['toggle-zen', 'Enter'], ['exit-zen', 'Enter']
@@ -218,7 +232,7 @@ function showZenFindings(open: boolean): void {
   renderFindingsChrome()
   $(open ? 'filter-search' : 'zen-open-findings').focus()
 }
-function toggleChrome(key: keyof ChromeState): void {
+function toggleChrome(key: Exclude<keyof ChromeState, 'workspaceChord'>): void {
   act(async () => { applyState(await api.saveChrome({ ...state.chrome, [key]: !state.chrome[key] })) })
 }
 function createPane(pane: Pane): PaneView {
@@ -312,6 +326,9 @@ function createPane(pane: Pane): PaneView {
     command('Swap with…', () => openPaneChoice('swap', pane.id)),
     command('Maximise / restore', () => changeTiles(tiling => maximise(tiling, pane.id))),
     command('Park', () => changeTiles(tiling => parkPane(tiling, pane.id))),
+    command('Open URL…', () => openUrl(pane.id)),
+    command('Next viewport width', () => cycleWidth(pane.id)),
+    command('Note on this pane', () => openGeneralNote(pane.id)),
     command('Edit', () => openPane(state.panes.find(item => item.id === pane.id))),
     command('Remove', () => removePane(pane.id)))
   toolbar.append(dot, label, context, back, forward, reload, url, width, pick, menuToggle)
@@ -395,7 +412,7 @@ function createPane(pane: Pane): PaneView {
   page.className = 'pane-page'
   page.append(webview)
   element.append(toolbar, menu, page)
-  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick,
+  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick, back, forward, reload,
     lastBox: { x: 0, y: 0, width: 390, height: 500 } }
   views.set(pane.id, view)
   // The article and its live guest stay attached at this DOM position for their lifetime.
@@ -444,7 +461,7 @@ function goTo(id: string): void {
     return goToPane(tiling, id)
   }, () => {
     const view = views.get(id)
-    if (view && !view.element.inert) view.webview.focus()
+    if (view && !workspaceMode && !view.element.inert) view.webview.focus()
   })
 }
 
@@ -485,12 +502,22 @@ function splitError(id: string): void {
   splitErrorTimer = setTimeout(() => { toast.hidden = true }, 8000)
 }
 
-function showChoice(heading: string, options: [label: string, action: () => void][], footprint?: Box): void {
+function showChoice(heading: string, options: ChoiceOption[], footprint?: Box): void {
   closeMenus()
   const dialog = $<HTMLDialogElement>('tile-choice')
   dialog.classList.toggle('split-choice', !!footprint)
   $('tile-choice-heading').textContent = heading
-  $('tile-options').replaceChildren(...options.map(([label, action]) => button(label, () => { dialog.close(); action() })))
+  $('tile-options').replaceChildren(...options.map(([label, action, key]) => {
+    const item = button(label, () => { dialog.close(); action() })
+    if (key && workspaceMode) {
+      const cap = document.createElement('kbd')
+      cap.textContent = key
+      item.dataset.choiceKey = key
+      item.prepend(cap, ' ')
+      item.setAttribute('aria-label', label)
+    }
+    return item
+  }))
   dialog.showModal()
   if (footprint) {
     const area = workspace.getBoundingClientRect()
@@ -528,9 +555,9 @@ function openSplit(id: string, direction: Direction): void {
   const preview = splitPane(state.tiling, bounds, id, ':preview', direction)
   if (!preview) { splitError(id); return }
   const source = state.panes.find(pane => pane.id === id)!
-  const options: [string, () => void][] = []
+  const options: ChoiceOption[] = []
   if (state.panes.length < 16) {
-    options.push(['New pane · own session', () => openPane(undefined, { id, direction })])
+    options.push(['New pane · own session', () => openPane(undefined, { id, direction }), 'a'])
     options.push([`Copy of ${source.label} · shares session`, () => act(async () => {
       const current = state.panes.find(pane => pane.id === id)
       if (!current) throw new Error('This pane has been removed.')
@@ -539,12 +566,13 @@ function openSplit(id: string, direction: Direction): void {
       panes.splice(panes.findIndex(item => item.id === id) + 1, 0, pane)
       const tiling = checkedSplit(state.tiling, workspaceBounds(), pane.id, id, direction)
       applyState(await api.savePanes(panes, state.revision, tiling))
-    })])
+    }), 'c'])
   }
   const tiled = projectTiles(state.tiling, bounds, true).tiles
+  let index = 0
   for (const pane of state.panes.filter(pane => !tiled.has(pane.id))) {
     options.push([`${pane.label} · parked`, () =>
-      changeTiles((tiling, bounds) => checkedSplit(tiling, bounds, pane.id, id, direction))])
+      changeTiles((tiling, bounds) => checkedSplit(tiling, bounds, pane.id, id, direction)), '123456789defghjk'[index++]])
   }
   if (!options.length) { status('Park an existing pane or remove a pane before opening another.', true); return }
   const outline = $('split-preview')
@@ -981,6 +1009,47 @@ $('collapse-findings').addEventListener('click', () => {
 })
 for (const id of ['toggle-zen', 'exit-zen']) $(id).addEventListener('click', () => { closeMenus(); toggleChrome('zen') })
 $('toggle-keyboard-shortcuts').addEventListener('click', () => toggleChrome('keyboardShortcuts'))
+$('toggle-workspace-shortcuts').addEventListener('click', () => toggleChrome('workspaceShortcuts'))
+for (const id of ['workspace-badge', 'floating-badge']) {
+  $(id).addEventListener('click', () => {
+    if (workspaceMode) leaveWorkspace(state.tiling.current)
+    else void run(async () => api.setWorkspaceMode(true))
+  })
+}
+$('workspace-help').addEventListener('click', openWorkspaceGuide)
+$('workspace-type').addEventListener('click', () => leaveWorkspace(state.tiling.current))
+
+const chordDialog = $<HTMLDialogElement>('workspace-chord-dialog')
+const chordInput = $<HTMLInputElement>('workspace-chord-input')
+const chordSave = $<HTMLButtonElement>('save-workspace-chord')
+let chordDraft = ''
+$('change-workspace-chord').addEventListener('click', () => act(async () => {
+  closeMenus()
+  chordDraft = state.chrome.workspaceChord
+  chordInput.value = formatChord(chordDraft)
+  $('workspace-chord-help').textContent = `Supported: ${workspaceChords.map(formatChord).join(', ')}. F6 is always a second way in.`
+  $('workspace-chord-error').textContent = ''
+  chordSave.disabled = false
+  await api.recordWorkspaceChord(true)
+  chordDialog.showModal()
+  chordInput.focus()
+}))
+chordInput.addEventListener('keydown', event => {
+  if (event.repeat || event.isComposing || ['Alt', 'Shift', 'Control', 'Meta', 'Tab', 'Escape'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  const chord = `${event.shiftKey ? 'Shift+' : ''}${event.key.toUpperCase()}`
+  const accepted = primary && !event.altKey && validWorkspaceChord(chord)
+  $('workspace-chord-error').textContent = accepted ? '' : 'This shortcut is reserved or unsupported. Try one of the chords listed above.'
+  chordSave.disabled = !accepted
+  if (accepted) { chordDraft = chord; chordInput.value = formatChord(chord) }
+})
+chordSave.addEventListener('click', () => act(async () => {
+  applyState(await api.saveChrome({ ...state.chrome, workspaceChord: chordDraft }))
+  chordDialog.close()
+}))
+chordDialog.addEventListener('close', () => void run(async () => api.recordWorkspaceChord(false)))
 $('zen-open-findings').addEventListener('click', () => showZenFindings(!zenFindingsOpen))
 $('expand-findings').addEventListener('click', () => toggleChrome('sidebarHidden'))
 $('app-menu').addEventListener('beforetoggle', event => {
@@ -1013,10 +1082,176 @@ $('inline-note').addEventListener('keydown', event => {
     $<HTMLFormElement>('inline-note-form').requestSubmit()
   }
 })
+function renderWorkspaceMode(): void {
+  document.body.classList.toggle('workspace-mode', workspaceMode)
+  $('workspace-hints').hidden = !workspaceMode
+  const headerHidden = $('app-header').hidden
+  for (const [id, hidden] of [['workspace-badge', headerHidden], ['floating-badge', !headerHidden]] as const) {
+    const badge = $(id)
+    badge.hidden = !state.chrome.workspaceShortcuts || hidden
+    badge.querySelector('span')!.textContent = workspaceMode ? 'WORKSPACE' : 'PAGE'
+    badge.querySelector('kbd')!.textContent = workspaceMode ? 'Esc' : formatChord(state.chrome.workspaceChord)
+    badge.setAttribute('aria-label', workspaceMode ? 'Workspace mode: return to page' : 'Page mode: enter workspace mode')
+    badge.setAttribute('aria-pressed', String(workspaceMode))
+  }
+}
+
+function receiveWorkspaceMode(active: boolean, paneId?: string): void {
+  if (active && !workspaceMode) modeOrigin = paneId ?? state.tiling.current
+  if (!active && workspaceMode) {
+    for (const id of ['workspace-guide', 'tile-choice', 'workspace-url']) $<HTMLDialogElement>(id).close()
+  }
+  workspaceMode = active
+  if (paneId) setCurrent(paneId)
+  if (active && !document.querySelector('dialog[open]')) workspace.focus({ preventScroll: true })
+  renderWorkspaceMode()
+}
+
+function leaveWorkspace(id: string | null): void {
+  void run(async () => {
+    await api.setWorkspaceMode(false)
+    const target = id && state.panes.some(pane => pane.id === id) ? id : state.tiling.current
+    if (target) goTo(target)
+  })
+}
+
+const workspaceGuide = $<HTMLDialogElement>('workspace-guide')
+function openWorkspaceGuide(): void {
+  const chord = formatChord(state.chrome.workspaceChord)
+  type GuideGroup = readonly [string, readonly (readonly [readonly string[], string])[]]
+  const modes: GuideGroup = ['Modes', [
+    [[chord, 'F6'], 'Enter workspace mode'], [[chord], 'Leave and send the chord to the page'],
+    [['Enter', 'i'], 'Type in the current pane'], [['Esc'], 'Return to the page you left']
+  ]]
+  $('workspace-guide-sections').replaceChildren(...[...workspaceKeyGroups, modes].map(([heading, rows]) => {
+    const group = document.createElement('section')
+    const title = document.createElement('h3')
+    title.textContent = heading
+    const list = document.createElement('dl')
+    for (const [keys, description] of rows) {
+      const term = document.createElement('dt')
+      for (const key of keys) {
+        const cap = document.createElement('kbd')
+        cap.textContent = key
+        term.append(cap)
+      }
+      const definition = document.createElement('dd')
+      definition.textContent = description
+      list.append(term, definition)
+    }
+    group.append(title, list)
+    return group
+  }))
+  $('workspace-guide-footer').textContent = `Single keys act on panes only in workspace mode. Change ${chord} in More app options.`
+  workspaceGuide.showModal()
+}
+
+function cycleWidth(id: string): void {
+  const pane = state.panes.find(item => item.id === id)
+  if (!pane) return
+  const widths: Pane['width'][] = ['fill', 390, 768, 1280]
+  updatePane(id, { width: widths[(widths.indexOf(pane.width) + 1) % widths.length] })
+}
+
+const urlDialog = $<HTMLDialogElement>('workspace-url')
+const urlInput = $<HTMLInputElement>('workspace-url-input')
+function openUrl(id: string): void {
+  const view = views.get(id)
+  if (!view) return
+  urlPane = id
+  urlInput.value = view.url.value
+  urlDialog.showModal()
+  urlInput.select()
+}
+$('workspace-url-form').addEventListener('submit', event => {
+  event.preventDefault()
+  const view = urlPane ? views.get(urlPane) : undefined
+  if (!view) { urlDialog.close(); return }
+  void run(async () => {
+    const url = pageUrl(urlInput.value)
+    urlDialog.close()
+    await view.webview.loadURL(url)
+  })
+})
+
+function resizeCurrent(id: string, key: string): void {
+  changeTiles((tiling, bounds) => {
+    const { tiles, dividers } = projectTiles(tiling, bounds)
+    const tile = tiles.get(id)
+    if (!tile) return tiling
+    const horizontal = key === '<' || key === '>'
+    const axis = horizontal ? 'x' : 'y', size = horizontal ? 'width' : 'height'
+    const cross = horizontal ? 'y' : 'x', span = horizontal ? 'height' : 'width'
+    const candidates = dividers.filter(item =>
+      item.axis === axis && item.min < item.max && item.box[cross] < tile[cross] + tile[span] && tile[cross] < item.box[cross] + item.box[span])
+    const after = candidates.find(item => item.box[axis] === tile[axis] + tile[size])
+    const divider = after ?? candidates.find(item => item.box[axis] + item.box[size] === tile[axis])
+    if (!divider) return tiling
+    const root = resizeTile(tiling.root, divider, (key === '>' || key === '+' ? 32 : -32) * (after ? 1 : -1))
+    return root === tiling.root ? tiling : { ...tiling, root }
+  })
+}
+
+function workspaceCommand(key: string): boolean {
+  const choice = $<HTMLDialogElement>('tile-choice')
+  if (choice.open) {
+    const match = [...choice.querySelectorAll<HTMLButtonElement>('[data-choice-key]')].find(item => item.dataset.choiceKey === key)
+    match?.click()
+    return !!match
+  }
+  if (workspaceGuide.open && key === '?') { workspaceGuide.close(); return true }
+  if (document.querySelector('dialog[open], .popup-menu:popover-open') || inlineNote) return false
+  const id = state.tiling.current
+  const view = id ? views.get(id) : undefined
+  const directionKey = ['h', 'j', 'k', 'l'].indexOf(key.toLowerCase())
+  const arrow = ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight'].indexOf(key)
+  if (directionKey >= 0 || arrow >= 0) {
+    if (id) {
+      const [direction] = directions[arrow >= 0 ? arrow : directionKey]
+      if (directionKey >= 0 && key === key.toUpperCase()) movePane(id, direction)
+      else changeTiles((tiling, bounds) => {
+        const next = neighbour(projectTiles(tiling, bounds).tiles, tiling.current ?? id, direction)
+        return next ? goToPane(tiling, next) : tiling
+      })
+    }
+    return true
+  }
+  switch (key) {
+    case 'Escape': leaveWorkspace(modeOrigin); break
+    case 'i': case 'Enter': leaveWorkspace(id); break
+    case 'v': case 's': if (id) openSplit(id, key === 'v' ? 'right' : 'below'); break
+    case '<': case '>': case '-': case '+': if (id) resizeCurrent(id, key); break
+    case '=': changeTiles(tiling => ({ ...tiling, root: equalise(tiling.root) })); break
+    case 'z': if (id) changeTiles(tiling => maximise(tiling, id)); break
+    case 'C': case 'G': case 'F': usePreset(key === 'C' ? 'columns' : key === 'G' ? 'grid' : 'focus'); break
+    case 'a': if (state.panes.length < 16) openPane(); break
+    case 'd': if (id) changeTiles(tiling => parkPane(tiling, id)); break
+    case 'D': if (id) removePane(id); break
+    case 'o': if (id) openUrl(id); break
+    case 'r': view?.reload.click(); break
+    case '[': view?.back.click(); break
+    case ']': view?.forward.click(); break
+    case 'w': if (id) cycleWidth(id); break
+    case 'p': view?.pick.click(); break
+    case 'n': openGeneralNote(id ?? undefined); break
+    case 'e': if (state.chrome.zen) showZenFindings(!zenFindingsOpen); else toggleChrome('sidebarHidden'); break
+    case 't': toggleChrome('toolbarsHidden'); break
+    case 'Z': toggleChrome('zen'); break
+    case '?': openWorkspaceGuide(); break
+    default: return false
+  }
+  return true
+}
+
 document.addEventListener('keydown', event => {
   // Main intercepts native shortcuts (including guest focus) and prevents their
   // keydown. This handles shell-only dispatch without handling that event twice.
   if (!state || event.defaultPrevented || event.repeat || event.isComposing) return
+  const editable = (event.target as Element).closest('input, textarea, select, [contenteditable=true]')
+  if (workspaceMode && !event.altKey && !event.metaKey && !event.ctrlKey && !editable && workspaceCommand(event.key)) {
+    event.preventDefault()
+    return
+  }
   if (event.key === 'Escape' && state.chrome.zen && !document.querySelector('dialog[open], .popup-menu:popover-open')) {
     event.preventDefault()
     if (inlineNote) closeInlineNote()
@@ -1064,16 +1299,17 @@ $('note-form').addEventListener('submit', event => {
     status('Note saved.')
   })
 })
-function openGeneralNote(): void {
+function openGeneralNote(id?: string): void {
   const pane = $<HTMLSelectElement>('general-pane')
   pane.replaceChildren(new Option('No pane', ''))
   for (const item of state.panes) pane.add(new Option(item.label, item.id))
+  pane.value = id ?? ''
   $<HTMLTextAreaElement>('general-text').value = ''
   $<HTMLDialogElement>('general-dialog').showModal()
   $<HTMLTextAreaElement>('general-text').focus()
 }
-$('general-note').addEventListener('click', openGeneralNote)
-$('general-note-collapsed').addEventListener('click', openGeneralNote)
+$('general-note').addEventListener('click', () => openGeneralNote())
+$('general-note-collapsed').addEventListener('click', () => openGeneralNote())
 $('general-form').addEventListener('submit', event => {
   event.preventDefault()
   const note = $<HTMLTextAreaElement>('general-text').value
@@ -1118,7 +1354,9 @@ void run(async () => {
   const unsubscribe = api.onEvent(event => {
     if (event.kind === 'state') applyState(event.state)
     else if (event.kind === 'notice') status(event.message, true)
-    else toggleChrome(event.key)
+    else if (event.kind === 'toggleChrome') toggleChrome(event.key)
+    else if (event.kind === 'workspaceMode') receiveWorkspaceMode(event.active, event.paneId)
+    else if (workspaceMode) workspaceCommand(event.key)
   })
   const { width, height } = workspaceBounds()
   await api.workspaceSize(width, height)

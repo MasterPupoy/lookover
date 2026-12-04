@@ -13,6 +13,7 @@
     <button id="add-pane">+ Pane</button>
     <span id="status" role="status" aria-live="polite">Loading…</span>
     <nav id="chrome-controls" aria-label="View controls">
+      <button id="workspace-badge" class="mode-badge" hidden><span></span> <kbd></kbd></button>
       <button id="layout-menu-toggle" popovertarget="layout-menu" aria-expanded="false">Layout ▾</button>
       <button id="toggle-toolbars" aria-label="Hide pane toolbars">Toolbars</button>
       <button id="toggle-findings" aria-label="Hide findings">Findings <span id="findings-toggle-count" class="count">0</span></button>
@@ -23,13 +24,16 @@
       <button id="toggle-topbar">Hide top bar</button>
       <button id="toggle-zen">Enter zen</button>
       <button id="toggle-keyboard-shortcuts" aria-pressed="false">Keyboard shortcuts <span id="keyboard-shortcut-state" aria-hidden="true">Off</span></button>
+      <button id="toggle-workspace-shortcuts" aria-pressed="false">Workspace mode (vim-style keys) <span id="workspace-shortcut-state" aria-hidden="true">Off</span></button>
+      <button id="change-workspace-chord">Change workspace chord… <kbd></kbd></button>
     </div>
   </header>
   <div id="layout-menu" class="popup-menu" popover></div>
   <button id="restore-topbar" aria-label="Show top bar" hidden>Show top bar</button>
+  <button id="floating-badge" class="mode-badge" hidden><span></span> <kbd></kbd></button>
   <nav id="focus-strip" aria-label="Panes" hidden></nav>
   <main>
-    <section id="workspace" aria-label="Review panes">
+    <section id="workspace" aria-label="Review panes" tabindex="-1">
       <div id="empty"><h2 id="empty-heading">Compare your roles side by side</h2><p id="empty-copy">Add a pane for each role, then sign in directly on the page.<br>Sessions stay separate and survive restarting the app.</p><button id="first-pane" class="primary">Add your first pane</button></div>
       <div id="tile-chrome"></div>
       <div id="drop-zones" aria-hidden="true" hidden></div>
@@ -60,6 +64,15 @@
       <button id="copy-agent-collapsed" class="primary" aria-label="Copy for agent (0)" disabled>⧉</button>
     </aside>
   </main>
+  <div id="workspace-hints" aria-label="Workspace shortcuts" hidden>
+    <span><kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> focus</span>
+    <span><kbd>v</kbd> <kbd>s</kbd> split</span>
+    <span><kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> move</span>
+    <span><kbd>z</kbd> maximise</span>
+    <span><kbd>p</kbd> pick</span>
+    <button id="workspace-help"><kbd>?</kbd> all keys</button>
+    <button id="workspace-type"><kbd>Enter</kbd> type in page</button>
+  </div>
   <aside id="zen-findings" aria-label="Zen findings and view controls" hidden>
     <span id="zen-status" role="status" class="hint" hidden></span>
     <button id="zen-open-findings" aria-controls="findings-sidebar" aria-expanded="false">Open findings <span id="zen-count" class="count" title="Active, not sent yet">0</span></button>
@@ -67,6 +80,23 @@
     <button id="zen-layout" popovertarget="layout-menu">Layout ▾</button>
     <button id="exit-zen">Exit zen</button>
   </aside>
+  <dialog id="workspace-guide" aria-labelledby="workspace-guide-title">
+    <header><h2 id="workspace-guide-title">Workspace keys</h2><span>Use the Layout menu, pane menus, or drag to make the same changes by mouse.</span></header>
+    <div id="workspace-guide-sections"></div>
+    <footer><span id="workspace-guide-footer"></span><button data-close="workspace-guide">Close <kbd>Esc</kbd></button></footer>
+  </dialog>
+  <dialog id="workspace-chord-dialog" aria-labelledby="workspace-chord-title">
+    <h2 id="workspace-chord-title">Workspace chord</h2>
+    <label>Press a supported chord<input id="workspace-chord-input" readonly autocomplete="off" aria-describedby="workspace-chord-help workspace-chord-error"></label>
+    <p id="workspace-chord-help" class="hint"></p>
+    <p id="workspace-chord-error" role="status"></p>
+    <div class="actions"><button data-close="workspace-chord-dialog">Cancel</button><button id="save-workspace-chord" class="primary">Save chord</button></div>
+  </dialog>
+  <dialog id="workspace-url" aria-labelledby="workspace-url-title"><form id="workspace-url-form">
+    <h2 id="workspace-url-title">Open URL</h2>
+    <label>Page URL<input id="workspace-url-input" type="url" required></label>
+    <div class="actions"><button type="button" data-close="workspace-url">Cancel</button><button class="primary">Open</button></div>
+  </form></dialog>
   <dialog id="tile-choice" aria-labelledby="tile-choice-heading">
     <h2 id="tile-choice-heading"></h2>
     <div id="tile-options"></div>

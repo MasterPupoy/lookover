@@ -170,6 +170,20 @@ async function guestChromeChord(id: number, key: string): Promise<void> {
   }, { id, key, mac: process.platform === 'darwin' })
 }
 
+const primaryModifier = process.platform === 'darwin' ? 'meta' : 'control'
+async function nativeKey(key: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = [], id?: number): Promise<void> {
+  await application!.evaluate(({ webContents, BrowserWindow }, data) => {
+    const contents = data.id === undefined ? BrowserWindow.getAllWindows()[0].webContents : webContents.fromId(data.id)!
+    contents.sendInputEvent({ type: 'keyDown', keyCode: data.key, modifiers: data.modifiers })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: data.key, modifiers: data.modifiers })
+  }, { id, key, modifiers })
+}
+const workspaceVisible = (active: boolean) => page.locator('#workspace-hints').waitFor({ state: active ? 'visible' : 'hidden' })
+const waitCurrent = (id: string) => page.waitForFunction(id => window.review.load().then(({ state }) => state.tiling.current === id), id)
+async function workspaceScreenshot(name: string): Promise<void> {
+  await page.screenshot({ path: join('/tmp/lookover-tiling-2', `${name}.png`), mask: [page.locator('#export-path')], maskColor: '#141d29' })
+}
+
 async function fixtureScreenshot(name: string): Promise<void> {
   await page.screenshot({
     path: join('/tmp/lookover-slice5', `${name}.png`),
@@ -979,6 +993,97 @@ try {
   assert.notEqual(independent.session, copiedPane.session)
   await waitRole((await guestIds()).at(-1)!, 'anonymous')
   console.log('PASS split chooser can copy a shared login or create an independent pane')
+
+  const workspaceFixture = await stateNow()
+  const [admin, viewer] = workspaceFixture.panes
+  await page.evaluate(({ first, second, revision }) => window.review.saveTiling({
+    root: { axis: 'x', ratio: 0.5, first: { paneId: first }, second: { paneId: second } }, current: first, maximised: null
+  }, revision), { first: admin.id, second: viewer.id, revision: workspaceFixture.revision })
+  await page.waitForFunction(() => document.querySelectorAll('.pane:not(.minimized)').length === 2)
+  const workspaceGuests = await guestIds()
+  const adminGuest = workspaceGuests[0]
+  await guestValue(adminGuest, `window.reviewKeys = []; window.addEventListener('keydown', event => window.reviewKeys.push(event.key))`)
+  await nativeKey('J', [primaryModifier], adminGuest)
+  await nativeKey('F6', [], adminGuest)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6'])
+  await workspaceVisible(false)
+
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-workspace-shortcuts').click()
+  await page.locator('#workspace-badge').waitFor()
+  await nativeKey('J', [primaryModifier], adminGuest)
+  await workspaceVisible(true)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6'])
+  await workspaceScreenshot('workspace-mode')
+  await nativeKey('J', [primaryModifier])
+  await workspaceVisible(false)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6', 'j'])
+
+  await nativeKey('F6', [], adminGuest)
+  await workspaceVisible(true)
+  await page.keyboard.press('l')
+  await waitCurrent(viewer.id)
+  await workspaceVisible(true)
+  await page.keyboard.press('Escape')
+  await workspaceVisible(false)
+  await waitCurrent(admin.id)
+  await nativeKey('F6')
+  await workspaceVisible(true)
+  await clickElement(1, '#action')
+  await workspaceVisible(false)
+  await waitCurrent(viewer.id)
+
+  if (!await page.locator('#change-workspace-chord').isVisible()) await page.locator('#app-more').click()
+  await page.locator('#change-workspace-chord').click()
+  const primaryKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await page.locator('#workspace-chord-input').press(`${primaryKey}+Shift+F`)
+  assert(await page.locator('#save-workspace-chord').isDisabled())
+  await page.locator('#workspace-chord-input').press(`${primaryKey}+Shift+L`)
+  assert(await page.locator('#save-workspace-chord').isEnabled())
+  await workspaceScreenshot('rebind-chord')
+  await page.locator('#save-workspace-chord').click()
+  await page.locator('#workspace-chord-dialog').waitFor({ state: 'hidden' })
+  await nativeKey('J', [primaryModifier], adminGuest)
+  await workspaceVisible(false)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6', 'j', 'j'])
+  await nativeKey('L', [primaryModifier, 'shift'], adminGuest)
+  await workspaceVisible(true)
+  await nativeKey('L', [primaryModifier, 'shift'], adminGuest)
+  await workspaceVisible(false)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6', 'j', 'j', 'L'])
+  console.log('PASS workspace mode is opt-in, sticky, rebindable, and passes the second chord through')
+
+  await nativeKey('F6', [], adminGuest)
+  await workspaceVisible(true)
+  await page.keyboard.press('?')
+  await page.locator('#workspace-guide').waitFor()
+  await workspaceScreenshot('key-map')
+  await page.keyboard.press('Escape')
+  await page.locator('#workspace-guide').waitFor({ state: 'hidden' })
+  await page.keyboard.press('>')
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.tiling.root && 'ratio' in state.tiling.root && state.tiling.root.ratio !== 0.5))
+  await page.keyboard.press('=')
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.tiling.root && 'ratio' in state.tiling.root && state.tiling.root.ratio === 0.5))
+  await page.keyboard.press('Shift+L')
+  await page.waitForFunction(id => window.review.load().then(({ state }) => state.tiling.root && 'first' in state.tiling.root && 'paneId' in state.tiling.root.first && state.tiling.root.first.paneId === id), viewer.id)
+  await page.keyboard.press('z')
+  await page.locator('#restore-layout').waitFor()
+  await page.keyboard.press('s')
+  await page.locator('#tile-choice').waitFor()
+  await page.keyboard.press('1')
+  await page.locator('#tile-choice').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelectorAll('.pane:not(.minimized)').length === 2)
+  await page.keyboard.press('Shift+G')
+  await page.keyboard.press('Shift+Z')
+  await page.locator('#floating-badge').waitFor()
+  await workspaceScreenshot('zen-workspace')
+  await page.keyboard.press('Shift+Z')
+  await page.locator('#workspace-badge').waitFor()
+  await page.keyboard.press('Enter')
+  await workspaceVisible(false)
+  assert.deepEqual(await guestIds(), workspaceGuests)
+  assert.equal(await guestValue(adminGuest, 'window.reviewKeys[0]'), 'j')
+  console.log('PASS workspace commands, key map and zen keep live guests')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]

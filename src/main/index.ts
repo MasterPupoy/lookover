@@ -7,6 +7,7 @@ import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, min
 import { chromeShortcuts, type AppState, type ElementFinding, type ExportPane, type Finding, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
 import { batchIdsSchema, chromeSchema, panesSchema, parseTiling, pathsSchema, selectionSchema, stateSchema, workspaceSizeSchema } from '../shared/schema'
 import { addTile, retainTiles } from '../shared/tiling'
+import { guestWorkspaceKeys } from '../shared/workspace'
 import { productName } from '../../package.json'
 
 app.setName(productName)
@@ -18,6 +19,10 @@ let state: AppState
 let store: string
 let workspace = { x: 0, y: 0, width: 0, height: 0 }
 let captureDir: string
+let workspaceMode = false
+let recordingChord = false
+let forwardingChordTo: Electron.WebContents | undefined
+const mac = process.platform === 'darwin'
 const guestPreload = resolve(import.meta.dirname, '../preload/guest.cjs')
 const guests = new Map<number, string>()
 interface GuestAttachment {
@@ -58,13 +63,63 @@ function notify(event: ReviewEvent): void {
 function showFailure(error: unknown): void {
   notify({ kind: 'notice', message: error instanceof Error ? error.message : 'Operation failed.' })
 }
-function bindChromeShortcuts(contents: Electron.WebContents): void {
+function setWorkspaceMode(active: boolean, paneId?: string): void {
+  workspaceMode = active && state.chrome.workspaceShortcuts
+  notify({ kind: 'workspaceMode', active: workspaceMode, paneId })
+}
+
+function bindShortcuts(contents: Electron.WebContents, guest = false): void {
+  const consumed = new Set<string>()
   contents.on('before-input-event', (event, input) => {
-    if (!state.chrome.keyboardShortcuts || input.type !== 'keyDown' || input.isAutoRepeat || !input.shift || !(input.control || input.meta) || input.alt) return
-    const key = chromeShortcuts[input.key.toLowerCase()]
-    if (!key) return
-    event.preventDefault()
-    notify({ kind: 'toggleChrome', key })
+    if (forwardingChordTo === contents) return
+    if (input.type === 'keyUp' || input.isAutoRepeat) {
+      if (consumed.has(input.code)) event.preventDefault()
+      if (input.type === 'keyUp') consumed.delete(input.code)
+      return
+    }
+    if (input.type !== 'keyDown') return
+    consumed.delete(input.code)
+    if (!guest && recordingChord) return
+    const prevent = (): void => { consumed.add(input.code); event.preventDefault() }
+    const paneId = guest ? guests.get(contents.id) : undefined
+    const key = input.key.toLowerCase()
+    if (!input.isComposing) {
+      const primary = mac ? input.meta && !input.control : input.control && !input.meta
+      const binding = state.chrome.workspaceChord
+      const chord = !input.alt && primary && input.shift === binding.startsWith('Shift+') && key === binding.at(-1)!.toLowerCase()
+      const f6 = key === 'f6' && !input.alt && !input.meta && !input.control && !input.shift
+      if (state.chrome.workspaceShortcuts && (chord || f6)) {
+        if (chord && workspaceMode) {
+          setWorkspaceMode(false, paneId)
+          if (guest) return
+          const targetId = [...guests].find(([, id]) => id === state.tiling.current)?.[0]
+          const target = targetId === undefined ? undefined : webContents.fromId(targetId)
+          if (target) {
+            const modifiers: Electron.KeyboardInputEvent['modifiers'] = [mac ? 'meta' : 'control']
+            if (input.shift) modifiers.push('shift')
+            forwardingChordTo = target
+            try {
+              target.focus()
+              target.sendInputEvent({ type: 'keyDown', keyCode: binding.at(-1)!, modifiers })
+              target.sendInputEvent({ type: 'keyUp', keyCode: binding.at(-1)!, modifiers })
+            } finally { forwardingChordTo = undefined }
+          }
+        } else if (!workspaceMode) setWorkspaceMode(true, paneId)
+        prevent()
+        return
+      }
+      const chrome = state.chrome.keyboardShortcuts && input.shift && (input.control || input.meta) && !input.alt && chromeShortcuts[key]
+      if (chrome) { prevent(); notify({ kind: 'toggleChrome', key: chrome }); return }
+    }
+    if (!guest || !workspaceMode) return
+    prevent()
+    if (!input.isComposing && !input.alt && !input.meta && !input.control && guestWorkspaceKeys.has(input.key))
+      notify({ kind: 'workspaceKey', key: input.key })
+  })
+  if (guest) contents.on('before-mouse-event', (_, input) => {
+    if (input.type !== 'mouseDown') return
+    const paneId = guests.get(contents.id)
+    if (workspaceMode || (paneId && paneId !== state.tiling.current)) setWorkspaceMode(false, paneId)
   })
 }
 
@@ -211,6 +266,7 @@ async function exportBatch(rawIds: unknown, copyForAgent = false): Promise<AppSt
 }
 
 async function createWindow(): Promise<void> {
+  workspaceMode = recordingChord = false
   window = new BrowserWindow({
     width: 1540, height: 1000, minWidth: 900, minHeight: 620, title: productName,
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}),
@@ -221,7 +277,7 @@ async function createWindow(): Promise<void> {
   })
   if (process.platform === 'darwin') window.setWindowButtonVisibility(!state.chrome.zen)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  bindChromeShortcuts(window.webContents)
+  bindShortcuts(window.webContents)
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', (event, preferences, params) => {
     const pane = state.panes.find(item => `persist:${item.session}` === params.partition)
@@ -244,7 +300,7 @@ async function createWindow(): Promise<void> {
       attachments.delete(guest.id)
       attachment.reject(new Error('Source pane was closed.'))
     })
-    bindChromeShortcuts(guest)
+    bindShortcuts(guest, true)
     guest.setWindowOpenHandler(({ url }) => { openGuestLink(guest, url, 'pane'); return { action: 'deny' } })
     guest.on('context-menu', (_, params) => {
       if (!params.linkURL) return
@@ -307,6 +363,7 @@ async function start(): Promise<void> {
   })
   handle('review:chrome', async value => {
     const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
+    if (workspaceMode && !next.chrome.workspaceShortcuts) setWorkspaceMode(false)
     if (process.platform === 'darwin') window.setWindowButtonVisibility(!next.chrome.zen)
     return next
   })
@@ -316,6 +373,14 @@ async function start(): Promise<void> {
   })
   handle('review:workspace-size', async (width, height) => {
     workspace = { ...workspace, width: workspaceSizeSchema.parse(width), height: workspaceSizeSchema.parse(height) }
+  })
+  handle('review:workspace-mode', async active => {
+    if (typeof active !== 'boolean') throw new Error('Invalid workspace mode.')
+    setWorkspaceMode(active)
+  })
+  handle('review:record-workspace-chord', async active => {
+    if (typeof active !== 'boolean') throw new Error('Invalid chord recording state.')
+    recordingChord = active
   })
   handle('review:associate', async (paneId, guestId) => {
     const pane = state.panes.find(pane => pane.id === paneId)

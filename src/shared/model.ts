@@ -59,8 +59,10 @@ export interface ChromeState {
   toolbarsHidden: boolean
   zen: boolean
   keyboardShortcuts: boolean
+  workspaceShortcuts: boolean
+  workspaceChord: string
 }
-export const chromeShortcuts: Readonly<Partial<Record<string, keyof ChromeState>>> = {
+export const chromeShortcuts: Readonly<Partial<Record<string, 'sidebarHidden' | 'topBarHidden' | 'toolbarsHidden' | 'zen'>>> = {
   f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen'
 }
 export interface AppState {
@@ -75,7 +77,9 @@ export interface AppState {
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
   | { kind: 'notice'; message: string }
-  | { kind: 'toggleChrome'; key: keyof ChromeState }
+  | { kind: 'toggleChrome'; key: Exclude<keyof ChromeState, 'workspaceChord'> }
+  | { kind: 'workspaceMode'; active: boolean; paneId?: string }
+  | { kind: 'workspaceKey'; key: string }
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
@@ -83,6 +87,8 @@ export interface ReviewAPI {
   saveChrome(chrome: ChromeState): Promise<AppState>
   saveTiling(tiling: Tiling, revision: number): Promise<AppState>
   workspaceSize(width: number, height: number): Promise<void>
+  setWorkspaceMode(active: boolean): Promise<void>
+  recordWorkspaceChord(active: boolean): Promise<void>
   associateGuest(paneId: string, guestId: number): Promise<void>
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>

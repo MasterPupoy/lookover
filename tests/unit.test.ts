@@ -111,7 +111,7 @@ describe('role colours', () => {
 
 describe('zen chrome state', () => {
   test('starts outside zen and migrates state without chrome', () => {
-    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false }
+    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false, workspaceShortcuts: false, workspaceChord: 'J' }
     expect(initialState().chrome).toEqual(expected)
     const { chrome: _chrome, ...legacy } = initialState()
     expect(stateSchema.parse(legacy).chrome).toEqual(expected)
@@ -119,8 +119,9 @@ describe('zen chrome state', () => {
 
   test('migrates missing zen without changing existing chrome preferences', () => {
     const chrome = { sidebarHidden: true, topBarHidden: false, toolbarsHidden: true }
-    expect(chromeSchema.parse(chrome)).toEqual({ ...chrome, zen: false, keyboardShortcuts: false })
-    expect(stateSchema.parse({ ...initialState(), chrome }).chrome).toEqual({ ...chrome, zen: false, keyboardShortcuts: false })
+    const migrated = { ...initialState().chrome, ...chrome }
+    expect(chromeSchema.parse(chrome)).toEqual(migrated)
+    expect(stateSchema.parse({ ...initialState(), chrome }).chrome).toEqual(migrated)
   })
 
   test('round-trips zen on and off independently of other chrome preferences', () => {
@@ -148,6 +149,15 @@ test('keyboard shortcuts default off in legacy profiles and persist when enabled
   const enabled = { ...initial, chrome: { ...initial.chrome, keyboardShortcuts: true } }
   expect(stateSchema.parse(JSON.parse(JSON.stringify(enabled)))).toEqual(enabled)
   expect(() => chromeSchema.parse({ keyboardShortcuts: 'true' })).toThrow()
+})
+
+test('workspace mode is a separate opt-in and preserves a supported chord', () => {
+  const { workspaceShortcuts, workspaceChord, ...legacy } = initialState().chrome
+  expect([workspaceShortcuts, workspaceChord]).toEqual([false, 'J'])
+  expect(chromeSchema.parse({ ...legacy, keyboardShortcuts: true }).workspaceShortcuts).toBe(false)
+  const enabled = { ...initialState(), chrome: { ...legacy, workspaceShortcuts: true, workspaceChord: 'Shift+L' } }
+  expect(stateSchema.parse(JSON.parse(JSON.stringify(enabled)))).toEqual(enabled)
+  expect(() => chromeSchema.parse({ workspaceChord: 'Shift+F' })).toThrow()
 })
 
 test('defaults legacy profiles without panes to an empty split tree and rejects corrupt layout fields', () => {

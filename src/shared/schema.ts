@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { nextRoleColour, pageUrl, redactSensitiveFinding } from './logic'
 import { roleColours } from './model'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
+import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
 
 const url = z.string().max(8192).transform(value => pageUrl(value))
 const paneId = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/)
@@ -59,7 +60,9 @@ export const chromeSchema = z.object({
   topBarHidden: z.boolean().default(false),
   toolbarsHidden: z.boolean().default(false),
   zen: z.boolean().default(false),
-  keyboardShortcuts: z.boolean().default(false)
+  keyboardShortcuts: z.boolean().default(false),
+  workspaceShortcuts: z.boolean().default(false),
+  workspaceChord: z.string().refine(validWorkspaceChord, 'This shortcut is reserved or unsupported.').default(defaultWorkspaceChord)
 })
 const tileLeaf = z.object({ paneId })
 function tileSchema(depth: number): z.ZodType<Tile> {

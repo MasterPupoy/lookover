@@ -1,5 +1,6 @@
 import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection } from './model'
 import { emptyTiling } from './tiling'
+import { defaultWorkspaceChord } from './workspace'
 
 export const defaultSensitivePaths = [
   '/login', '/signin', '/sign-in', '/mfa', '/2fa', '/two-factor',
@@ -161,7 +162,8 @@ export function copyPane(source: Pane, panes: Pane[], id: string, startUrl: stri
 export function initialState(): AppState {
   return {
     revision: 0, panes: [], findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
-    chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false },
+    chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false,
+      workspaceShortcuts: false, workspaceChord: defaultWorkspaceChord },
     tiling: emptyTiling()
   }
 }
