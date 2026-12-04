@@ -1,0 +1,130 @@
+# Intent: live multi-role web review
+
+## Product problem
+
+Reviewers need to compare a live web app across roles without sharing one login session between panes. Findings should accumulate for a deliberate batch hand-off, rather than triggering code edits and hot reloads while the reviewer is still browsing. A separate desktop review window keeps browsing and implementation independent.
+
+## Frame
+
+- **Audience:** reviewers and coding agents working on web applications. No app accounts or cloud service are required.
+- **Outcome:** one desktop window shows several live panes of the same web app, each logged in as a different role. The reviewer clicks elements in any pane, writes notes, and the notes queue up with role, URL, element context and a screenshot. Nothing is sent anywhere until the reviewer exports the batch, which an agent then reads in one go.
+- **Performance:** the app is panes plus a thin shell. No design canvas, no repo copies, no dev-server management, no built-in agent. Keep the renderer light.
+
+## Boundaries
+
+- The app never edits target code and never runs an agent. Its output is clipboard text and files; an MCP endpoint remains deferred.
+- No third-party code copied from Onlook or Agentation. Agentation is PolyForm Shield licensed; its output format may inspire ours, its code may not be used.
+- No telemetry, no network calls except to the pages the reviewer opens.
+- Remote creation and publishing require explicit maintainer authorization.
+
+## Decisions already made
+
+- Stack: Electron + TypeScript + electron-vite, Bun as package manager.
+- Session isolation: each pane is a `<webview>` with its own `partition="persist:<pane-id>"`, so cookies and storage are separate per pane and survive restart.
+- Routine implementation choices stay within this document's scope. Maintainers decide remotes, data deletion and scope changes.
+
+## Privacy constraints
+
+- Review targets are HTTP(S) applications chosen by the reviewer. Sign-in happens directly in each pane; the app must not read, print or store credentials itself.
+- Login, two-factor enrollment and recovery-code screens must not be captured. Sensitive-path filtering also excludes their element text and attributes.
+
+## Assumptions
+
+- Two to four panes cover real RBAC reviews.
+- File export (Markdown + JSON + PNGs) is enough for agents until slice 2 adds MCP.
+
+## Unknowns
+
+- Whether synced navigation (all panes follow one path) is worth its complexity. Deferred by the operator.
+- How well selectors stay valid across deploys.
+
+## Terminal acceptance (root)
+
+Using a controlled test application: two panes are logged in as different roles at the same time, both logins survive an app restart, the reviewer annotates elements in both panes, and one exported batch contains both findings with correct role labels, URLs, selectors and screenshots, readable by a coding agent without the app running.
+
+## First slice
+
+1. **Panes and sessions:** add, rename, remove panes; each has a label (role), a start URL and its own persistent session; pane list survives restart; basic per-pane URL bar, back, forward, reload.
+2. **Annotate:** toggle pick mode on a pane; hovering highlights elements; clicking captures the element without triggering the page's own click handler; the reviewer writes a note.
+   Captured: pane label, page URL and title, a CSS selector, tag, trimmed text, a few identifying attributes (`id`, `data-testid`, `aria-label`, `name`, `role`, `href`), bounding box, viewport size, timestamp.
+3. **Screenshot:** each annotation stores a PNG of the pane with the element outlined. Skipped, and recorded as skipped, when the page URL matches the sensitive-path list (default: login, MFA/two-factor, recovery paths; editable).
+4. **Queue and export:** a side panel lists pending findings across panes; edit or delete before export. "Export batch" writes one folder with `findings.md`, `findings.json` and the PNGs, shows its path with a copy button, and marks those findings exported.
+
+Deferred: synced navigation, MCP endpoint, re-locating findings after reload.
+
+## Second slice: review and hand-off
+
+Reviewers need visible screenshots, quick copying, standalone notes, resizable and hideable panes, and less chrome.
+
+Observed cause of the first item: the screenshot is taken automatically when an element is picked; the card said "Screenshot captured · Pending", where "Pending" meant "not exported yet", and the screenshot itself was never shown.
+
+1. **Visible screenshots, clear status:** each finding card shows a thumbnail of its screenshot (click to view full size); the status reads "Not sent yet" / "Sent <time>" instead of "Pending". Skipped screenshots say why.
+2. **Copy for agent:** one click copies all unsent findings (element findings and general notes) as Markdown to the clipboard, with absolute paths to their PNGs so a local agent can open them, and marks them sent. Under the hood it writes the same export folder as "Export batch", so the PNG paths stay valid. Each card also has a "Copy" that copies just that finding without changing its status.
+3. **General notes:** add a note not tied to any page or element. It may optionally name a pane (role); it has no URL, selector or screenshot. It queues, copies and exports with the rest.
+4. **Hide and resize panes:** hide a pane to a compact strip and restore it later without closing it or losing its session or page. Resize panes by dragging the gap between them; each pane also has width presets for responsive checks (e.g. 390 mobile, 768 tablet, 1280 desktop, fill). Hidden state and widths survive restart.
+5. **Hide the chrome:** toggles, with keyboard shortcuts, to hide the findings sidebar, the app top bar, and the per-pane toolbars, so the panes get the whole window.
+6. **Open links in a new pane:** right-clicking a link in a pane offers "Open in new pane", "Open here" and "Open in system browser". Links that would open a new window (`target=_blank`, `window.open`) open a new pane instead of being blocked. A pane opened this way uses the same login session as the pane it came from (same role), is labelled after it (e.g. "Admin 2"), and is placed next to it.
+7. **Pane context:** each pane has editable free-text context (e.g. "admin@org.example.test, Admin, MFA off, Example Org"), saved with the pane and shown on it. Copy for agent, per-card Copy and Export include it: Markdown and JSON carry a "Panes" section with each referenced pane's label and context as of sending, and every finding points to its pane. A finding whose pane was removed keeps the context its pane had when the finding was captured. The field hint says not to put passwords or secrets in it. Panes opened from links start with a copy of their source pane's context.
+8. **Filter and select before sending:** the findings list filters by pane/role, status (not sent / sent / all), kind (element / general note) and free-text search over note, text, URL and selector. Each card has a checkbox; "Select all shown" and "Clear selection" act on the filtered list. With a selection, Copy for agent and Export batch act on the selected findings only and their buttons show the count; with no selection they act on all unsent findings, as before. Selecting an already-sent finding is allowed and re-sends it (its sent time updates). Filters and selection are view state and need not survive restart.
+
+## Third slice: archive
+
+After sending a review, reviewers can clear the working queue without losing findings.
+
+1. **Archive:** findings and general notes can be archived from a card, from the current selection, or with "Archive all sent". Archiving hides them from the default list; it does not delete them, their screenshots or any export folder. Unsent findings can be archived too, but only on purpose (per card or in a selection, never by "Archive all sent").
+2. **Archived view and restore:** a list filter shows Active (default), Archived or All. Archived cards show when they were archived and can be restored or deleted permanently; permanent delete also removes the finding's capture PNG, but never exported folders.
+3. **Sending ignores the archive:** with no selection, Copy for agent and Export batch still take all unsent *active* findings. Archived findings are sent only if explicitly selected in the Archived or All view.
+4. Archive state survives restart. Existing findings start active.
+
+## Fourth slice: compact layout
+
+Maximize screen space for opening several browsers, reviewing, adding notes and comparing.
+
+Today the guest pages get about half the window. Target, measured as the summed guest-page area over the window content area at 1440×900 with two Fill panes: at least 0.68 with the findings rail open, at least 0.83 with it collapsed.
+
+Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-picking`, `c-zen`, each `.png` + static `.html`). Reference only: no markup copied into the renderer; page content inside the mocked panes is a stand-in. Where the mockups and this text disagree, this text wins. Existing colours stay.
+
+**Part 1, rearrange only:**
+
+1. **App bar (~38px)** replaces the header, view bar and status line. Left to right: app name; one chip per pane in its role colour (hidden panes as dashed chips, click to restore); "+ Pane"; the status message inline, truncated; Toolbars toggle; Findings toggle with the unsent count; a "more" menu holding Sensitive paths. No subtitle. On macOS the bar merges with the title bar (hidden-inset traffic lights; the bar is the window drag region, its controls are not).
+2. **Pane toolbar (~36px)**, one row, replaces the heading row, URL row and context paragraph: role colour dot, label, context as truncated text (full text on hover), back/forward/reload icon buttons, flexible URL field, width preset, Pick, and a menu with Edit, Hide and Remove. In narrow panes (e.g. the 390 preset) context and forward move into the menu, and the URL field widens while focused. A 2px role-colour line sits above the page.
+3. **Workspace:** 6px padding and gaps. Hidden panes no longer take a strip in the workspace; their app-bar chip is the way back. Their guests stay alive (offscreen, never `display:none`), as today.
+4. **Findings rail (300px):** header (title, unsent count, "+ Note", collapse); "Copy for agent (n)" as the primary button plus Export; one search box with filter chips for archive, status, pane and kind instead of labelled selects; one selection line (count, Select shown, Clear, Archive selection, Archive all sent); compact cards (checkbox, role dot and label, tag, status on the right, note, one-line selector, small thumbnail on the right that opens full size, existing card actions in a compact form); last export as a one-line footer with Copy path. No long hint paragraph; its meaning moves to the Copy button's tooltip.
+5. **Collapsed rail:** a 44px strip with expand, unsent count, "+ Note" and Copy for agent.
+
+Role colour is the one new piece of state Part 1 needs: each pane gets a colour from a fixed palette, assigned at creation as the next unused one (existing panes migrate in order), changeable in Edit; panes opened from links take their source pane's colour.
+
+**Part 2, next (not implemented; one behaviour per commit):**
+
+6. **Inline note:** after picking, the note box appears next to the picked element (in the shell, overlaid on the pane; nothing injected into the guest) instead of the modal. Cmd/Ctrl+Enter saves; "Keep without note" closes it.
+7. **Zen mode:** hides the app bar, pane toolbars and rail so panes run edge to edge. Each pane keeps a small floating pill (role, Pick, menu) and the findings actions float in a corner. Esc restores the bars when focus is in the shell; inside a page, Esc stays with the page, and Cmd/Ctrl+Shift+Enter toggles zen from anywhere. Persisted with the other chrome state.
+8. **Layout switch** in the app bar: Columns (current), Grid (2×2 for 3–4 panes), Focus (one large pane, the others small). Layouts are CSS only: live webviews are never moved in the DOM or re-created.
+
+Unchanged: every existing feature and the Cmd/Ctrl+Shift+F/T/B shortcuts.
+
+Still deferred: synced navigation, MCP endpoint, re-locating findings after reload.
+
+## Backlog (not scheduled)
+
+Raw (2026-12-04):
+
+> timing and keyboard driven modal vim like navigation of a workspace. workspace grouping where we can gather pages/links etc. and create workspace subdirs to organize works/scenarios and notes. usueful for the manual parts of the testing. and then import export ala postman type of work
+
+("timing" means "tiling", operator correction.)
+
+Interpretation, to be confirmed before building:
+
+- **Tiling with keyboard-driven modal navigation:** a tiling-window-manager style workspace (split, move, resize and focus panes from the keyboard) driven by a vim-like normal mode, without stealing keys from the page while it has focus. Overlaps with the slice-4 layout switch (Columns/Grid/Focus), which may become presets of the tiling model.
+- **Workspaces:** a workspace gathers panes, saved pages/links and notes; workspaces nest in folders to organise scenarios. Open: whether logins are per workspace or shared across workspaces for the same role.
+- **Import/export (Postman-style):** a workspace or folder exports to one file (structure, links, pane setup, notes; never cookies or credentials) that a peer can import.
+
+Raw (2026-12-04):
+
+> lets add a backlog if we need to rearchitect our dirs code management. we want to atleast have a central interface/domain and the intent is we can easily rewrite the parts as long as we have this interface. also good place to make our app easily pluggable/modifiable by maintaining sane seams/ports etc. so as long as a tool/library meets a list of items we can easily create a swap for it. maintain a capability list as well.
+
+- **Core domain with ports (re-architecture):** a central domain (panes, sessions, findings, notes, exports, workspaces) with no Electron or UI imports, reached only through named ports. Each port lists the capabilities an implementation must provide, so a part can be rewritten or swapped (for example the browser engine, capture, storage, clipboard, export format, picker) by writing a new adapter that meets that list and passes the same contract tests. Candidate ports to validate: browser surface (create/park/resize a pane, isolated and shared sessions, navigation, new-window handling), element picker, page capture, state store, capture store, clipboard, export writer, app shell/IPC. The directory layout follows the seams (`domain/`, `ports/`, `adapters/<tech>/`, `app/`).
+- **Capability list:** a maintained document of what the app can do today, each capability mapped to the port and adapter that provide it and the test that proves it. Kept in step with every behaviour change; it is the checklist a replacement adapter (e.g. a non-Electron engine) has to meet.
+
+## Maintained area
+
+One app area, maintained with this product contract. Entry points are listed in `AGENTS.md`.

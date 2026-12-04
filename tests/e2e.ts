@@ -1,0 +1,637 @@
+import { _electron, type ElectronApplication, type Page } from 'playwright'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { Finding } from '../src/shared/model'
+
+const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
+const server = createServer((request, response) => {
+  const url = new URL(request.url || '/', 'http://127.0.0.1')
+  const role = /(?:^|; )role=(admin|viewer)(?:;|$)/.exec(request.headers.cookie || '')?.[1] || 'anonymous'
+  const loginRole = url.searchParams.get('as')
+  if (url.pathname === '/login' && (loginRole === 'admin' || loginRole === 'viewer')) {
+    response.writeHead(302, { 'Set-Cookie': `role=${loginRole}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`, Location: '/' })
+    response.end(); return
+  }
+  response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+  response.end(`<!doctype html><html><head><title>Role fixture</title></head><body>
+    <h1 id="role">${role}</h1>
+    ${url.pathname === '/login' ? '<h2 id="login-title" aria-label="SYNTHETIC-ATTRIBUTE-SECRET">Login screen <code>SYNTHETIC-RECOVERY-CODE</code></h2>' : '<button id="action" style="margin:30px;padding:20px">Review action</button>'}
+    <a id="new-pane" href="/linked" target="_blank">Open linked page</a>
+    <output id="clicks">0</output>
+    <script>window.clicks=0;document.querySelector('#action')?.addEventListener('click',()=>{document.querySelector('#clicks').textContent=String(++window.clicks)})</script>
+    <div style="height:1800px" aria-hidden="true"></div>
+    </body></html>`)
+})
+const listening = Promise.withResolvers<void>()
+server.once('error', listening.reject)
+server.listen(0, '127.0.0.1', listening.resolve)
+await listening.promise
+const address = server.address()
+assert(address && typeof address !== 'string')
+const base = `http://127.0.0.1:${address.port}`
+let application: ElectronApplication | undefined
+let page!: Page
+async function launch(): Promise<void> {
+  application = await _electron.launch({
+    args: [resolve('out/main/index.js')],
+    env: { ...process.env, REVIEW_USER_DATA: userData, ELECTRON_RENDERER_URL: '' },
+    timeout: 20000
+  })
+  page = await application.firstWindow()
+  await application.evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    const display = screen.getDisplayMatching(window.getBounds())
+    if (process.platform === 'darwin' && display.workAreaSize.height < 900) window.setSimpleFullScreen(true)
+    window.setContentSize(1440, 900)
+  })
+  page.setDefaultTimeout(10000)
+  await page.waitForFunction(() => innerWidth === 1440 && innerHeight === 900)
+  try {
+    await page.waitForFunction(() => document.body.getAttribute('aria-busy') === 'false')
+  } catch (error) {
+    throw new Error(`Shell initialization failed: ${await page.locator('#status').textContent()}`, { cause: error })
+  }
+}
+async function addPane(label: string, role: string): Promise<void> {
+  const count = await page.locator('webview').count()
+  await page.locator('#add-pane').click()
+  await page.locator('#pane-label').fill(label)
+  await page.locator('#pane-url').fill(`${base}/login?as=${role}`)
+  await page.getByRole('button', { name: 'Save pane', exact: true }).click()
+  await page.waitForFunction(expected => document.querySelectorAll('webview').length === expected, count + 1)
+}
+async function guestIds(): Promise<number[]> {
+  return page.locator('webview').evaluateAll(elements => elements.map(element => (element as Electron.WebviewTag).getWebContentsId()))
+}
+async function guestValue(id: number, script: string): Promise<unknown> {
+  return application!.evaluate(({ webContents }, data) => webContents.fromId(data.id)!.executeJavaScript(data.script), { id, script })
+}
+async function waitRole(id: number, role: string): Promise<void> {
+  const deadline = Date.now() + 10000
+  while (Date.now() < deadline) {
+    if (await guestValue(id, 'document.querySelector("#role")?.textContent').catch(() => null) === role) return
+    await delay(50)
+  }
+  throw new Error(`Guest did not display ${role}`)
+}
+async function clickElement(index: number, selector: string): Promise<void> {
+  const id = (await guestIds())[index]
+  const point = await guestValue(id, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)} })()`)
+  assert(point && typeof point === 'object' && 'x' in point && 'y' in point)
+  await application!.evaluate(({ webContents }, data) => {
+    const guest = webContents.fromId(data.id)!
+    guest.sendInputEvent({ type: 'mouseMove', x: data.x, y: data.y })
+    guest.sendInputEvent({ type: 'mouseDown', x: data.x, y: data.y, button: 'left', clickCount: 1 })
+    guest.sendInputEvent({ type: 'mouseUp', x: data.x, y: data.y, button: 'left', clickCount: 1 })
+  }, { id, x: Number(point.x), y: Number(point.y) })
+}
+async function pickElement(index: number, selector: string): Promise<void> {
+  await page.locator('.pane').nth(index).getByRole('button', { name: 'Pick element', exact: true }).click()
+  await clickElement(index, selector)
+}
+async function annotate(index: number, selector: string, note: string): Promise<void> {
+  await pickElement(index, selector)
+  await page.locator('#note-dialog').waitFor({ state: 'visible' })
+  await page.locator('#note-text').fill(note)
+  await page.getByRole('button', { name: 'Save note', exact: true }).click()
+  await page.locator('#note-dialog').waitFor({ state: 'hidden' })
+}
+
+async function paneMenu(index: number, action: 'Edit' | 'Hide' | 'Remove'): Promise<void> {
+  const pane = page.locator('.pane').nth(index)
+  await pane.locator('.pane-menu-toggle').click()
+  await pane.getByRole('button', { name: action, exact: true }).click()
+}
+
+async function guestAreaRatio(): Promise<number> {
+  return page.locator('webview').evaluateAll(elements => {
+    const area = elements.reduce((sum, element) => {
+      const rect = element.getBoundingClientRect()
+      if (rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight)
+        throw new Error(`Guest outside content viewport: ${JSON.stringify(rect.toJSON())}`)
+      return sum + rect.width * rect.height
+    }, 0)
+    return area / (innerWidth * innerHeight)
+  })
+}
+
+async function exerciseShortcuts(id: number, focus: 'shell' | 'guest'): Promise<void> {
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const originalIds = await guestIds()
+  await guestValue(originalIds[0], 'window.markerForChrome = "admin-still-here"')
+  for (const [key, field] of [['F', 'sidebarHidden'], ['T', 'topBarHidden'], ['B', 'toolbarsHidden']] as const) {
+    for (const hidden of [true, false]) {
+      if (focus === 'shell') {
+        await page.locator(field === 'topBarHidden' && !hidden ? '#restore-topbar' : '#add-pane').focus()
+        await page.keyboard.press(`${modifier}+Shift+${key}`)
+      } else {
+        await application!.evaluate(({ webContents }, data) => {
+          const guest = webContents.fromId(data.id)!
+          guest.focus()
+          const modifiers: ('meta' | 'control' | 'shift')[] = [data.mac ? 'meta' : 'control', 'shift']
+          guest.sendInputEvent({ type: 'keyDown', keyCode: data.key, modifiers })
+          guest.sendInputEvent({ type: 'keyUp', keyCode: data.key, modifiers })
+        }, { id, key, mac: process.platform === 'darwin' })
+      }
+      await page.waitForFunction(({ field, hidden }) => window.review.load().then(({ state }) => state.chrome[field] === hidden), { field, hidden })
+      assert.deepEqual(await guestIds(), originalIds)
+      assert.equal(await guestValue(originalIds[0], 'window.markerForChrome'), 'admin-still-here')
+      assert.equal(await guestValue(id, 'window.markerForHide'), 'still-here')
+    }
+  }
+}
+
+try {
+  await launch()
+  await addPane('Admin', 'admin')
+  await addPane('Viewer', 'viewer')
+  let ids = await guestIds()
+  await waitRole(ids[0], 'admin'); await waitRole(ids[1], 'viewer')
+  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.colour), ['#82bdff', '#ffb37a'])
+  const openRatio = await guestAreaRatio()
+  assert(await page.locator('.selection-actions').evaluate(element => {
+    const row = element.getBoundingClientRect()
+    const controls = [...element.children].map(child => child.getBoundingClientRect())
+    const center = controls[0].top + controls[0].height / 2
+    return controls.every(control => control.left >= row.left && control.right <= row.right && Math.abs(control.top + control.height / 2 - center) < 1)
+  }), 'Selection and archive actions must fit on one line')
+  await page.locator('#collapse-findings').click()
+  await page.locator('#findings-collapsed').waitFor({ state: 'visible' })
+  const collapsedRatio = await guestAreaRatio()
+  console.log(`Guest area ratios: open=${openRatio.toFixed(4)} collapsed=${collapsedRatio.toFixed(4)}`)
+  assert(openRatio >= 0.68 && collapsedRatio >= 0.83)
+  await page.locator('#expand-findings').click()
+  await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  console.log('PASS two isolated panes logged in as admin and viewer')
+  await annotate(0, '#action', 'Admin action needs clearer copy')
+  await annotate(1, '#action', 'Viewer should not have this action')
+  assert.equal(await guestValue(ids[0], 'window.clicks'), 0)
+  assert.equal(await guestValue(ids[1], 'window.clicks'), 0)
+  console.log('PASS pick-mode clicks annotate without triggering page handlers')
+  await addPane('Approver', 'admin')
+  const approverId = (await guestIds())[2]
+  await waitRole(approverId, 'admin')
+  assert.equal((await page.evaluate(async () => (await window.review.load()).state)).panes[2].colour, '#c9b3ff')
+  await page.locator('.pane').nth(2).getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[2] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  for (const label of await page.locator('.pane-label').all()) assert(await label.isVisible(), 'Each unfocused pane toolbar keeps its role label')
+  await mkdir('/tmp/rg-slice4', { recursive: true })
+  await page.screenshot({ path: '/tmp/rg-slice4/rail-open.png' })
+  await page.locator('#collapse-findings').click()
+  await page.locator('#findings-collapsed').waitFor({ state: 'visible' })
+  await page.screenshot({ path: '/tmp/rg-slice4/rail-collapsed.png' })
+  await page.locator('#expand-findings').click()
+  await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  page.once('dialog', dialog => dialog.accept())
+  await paneMenu(2, 'Remove')
+  await page.waitForFunction(() => document.querySelectorAll('webview').length === 2)
+  assert.deepEqual(await guestIds(), ids)
+
+  const beforeFailure = await page.evaluate(async () => (await window.review.load()).state)
+  const storedBeforeFailure = await readFile(join(userData, 'state.json'), 'utf8')
+  await mkdir(join(userData, 'state.json.tmp'))
+  const failedWrites = await page.evaluate(async () => {
+    const before = (await window.review.load()).state
+    const operations = [
+      () => window.review.savePanes([...before.panes, { id: 'failed-pane', label: 'Failed pane', startUrl: before.panes[0].startUrl, session: 'failed-pane', hidden: false, width: 'fill', context: '', colour: before.panes[0].colour }], before.revision),
+      () => window.review.saveSensitivePaths([...before.sensitivePaths, '/injected-sensitive']),
+      () => window.review.editFinding(before.findings[0].id, 'Injected failed note'),
+      () => window.review.deleteFinding(before.findings[0].id),
+      () => window.review.exportBatch()
+    ]
+    const rejected: boolean[] = []
+    for (const operation of operations) {
+      try { await operation(); rejected.push(false) } catch { rejected.push(true) }
+    }
+    return { rejected, state: (await window.review.load()).state }
+  })
+  assert.deepEqual(failedWrites.rejected, [true, true, true, true, true])
+  assert.deepEqual(failedWrites.state, beforeFailure)
+  assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), storedBeforeFailure)
+  await pickElement(0, '#action')
+  await page.waitForFunction(() => document.getElementById('status')?.textContent?.includes('EISDIR'))
+  assert.deepEqual(await page.evaluate(async () => (await window.review.load()).state), beforeFailure)
+  assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), storedBeforeFailure)
+  await rm(join(userData, 'state.json.tmp'), { recursive: true })
+  console.log('PASS injected state-write failures preserve memory, disk and pending exports for every mutation')
+
+  await application!.evaluate(({ webContents }, id) => {
+    const guest = webContents.fromId(id)!
+    const originalCapture = guest.capturePage.bind(guest)
+    guest.capturePage = async (...args: Parameters<typeof guest.capturePage>) => {
+      guest.capturePage = originalCapture
+      const blocked = await guest.executeJavaScript(`['wheel', 'touchmove'].every(type =>
+        !window.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))) &&
+        !window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true, cancelable: true }))`)
+      if (!blocked) throw new Error('Capture must block scroll input')
+      const image = await originalCapture(...args)
+      await guest.executeJavaScript('window.scrollBy(0, 80)')
+      return image
+    }
+  }, ids[0])
+  await pickElement(0, '#action')
+  await page.waitForFunction(() => document.getElementById('status')?.textContent?.includes('Page layout changed during capture'))
+  assert.deepEqual(await page.evaluate(async () => (await window.review.load()).state), beforeFailure)
+  await guestValue(ids[0], 'window.scrollTo(0, 0)')
+  console.log('PASS capture blocks wheel/touch/keyboard scrolling and rejects programmatic geometry changes')
+
+  await page.locator('.pane').nth(0).getByRole('button', { name: 'Pick element', exact: true }).click()
+  await guestValue(ids[0], 'history.pushState(null, "", "#navigation-check")')
+  await page.locator('.pane').nth(0).getByRole('button', { name: 'Pick element', exact: true }).waitFor()
+  await clickElement(0, '#action')
+  assert.equal(await guestValue(ids[0], 'window.clicks'), 1)
+  assert.equal(await page.locator('#count').textContent(), '2')
+  assert.equal(await page.locator('#note-dialog').isVisible(), false)
+  console.log('PASS in-page navigation clears guest pick mode as well as the shell button')
+  await application!.close(); application = undefined
+  await launch()
+  ids = await guestIds()
+  await waitRole(ids[0], 'admin'); await waitRole(ids[1], 'viewer')
+  assert.equal(await page.locator('#count').textContent(), '2')
+  console.log('PASS both role sessions, panes and pending findings survive relaunch')
+  const firstPane = page.locator('.pane').nth(0)
+  await firstPane.getByRole('textbox', { name: 'Page URL' }).fill(`${base}/login?reset_token=SYNTHETIC-RESET-TOKEN#SYNTHETIC-FRAGMENT`)
+  await firstPane.getByRole('textbox', { name: 'Page URL' }).press('Enter')
+  await page.waitForFunction(() => new URL((document.querySelector('webview') as Electron.WebviewTag).getURL()).pathname === '/login')
+  await annotate(0, '#login-title', 'Sensitive login finding')
+  await page.locator('#export').click()
+  await page.waitForFunction(() => document.getElementById('count')?.textContent === '0')
+  const folder = await page.locator('#export-path').textContent()
+  assert(folder && folder.startsWith(join(userData, 'exports')))
+  const exported = JSON.parse(await readFile(join(folder, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.equal(exported.findings.length, 3)
+  assert.deepEqual(exported.findings.map(finding => finding.role), ['Admin', 'Viewer', 'Admin'])
+  assert(exported.findings.every(finding => finding.kind === 'element'))
+  const elements = exported.findings.filter(finding => finding.kind === 'element')
+  assert.deepEqual(elements.slice(0, 2).map(finding => finding.selector), ['#action', '#action'])
+  assert(elements.every(finding => finding.exportedAt && finding.note && finding.url.startsWith(base)))
+  for (const finding of elements.slice(0, 2)) {
+    const png: Buffer = await readFile(join(folder, finding.screenshot))
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    assert(png.length > 100)
+    const outlined = await application!.evaluate(({ nativeImage }, data) => {
+      const image = nativeImage.createFromPath(data.path)
+      const { width, height } = image.getSize()
+      const bitmap = image.toBitmap()
+      const x = Math.floor((data.bbox.x + data.bbox.width / 2) * width / data.viewport.width)
+      const y = Math.floor((data.bbox.y + 1) * height / data.viewport.height)
+      const offset = (y * width + x) * 4
+      return bitmap[offset] === 22 && bitmap[offset + 1] === 75 && bitmap[offset + 2] === 237
+    }, { path: join(folder, finding.screenshot), bbox: finding.bbox, viewport: finding.viewport })
+    assert(outlined, 'Screenshot outline must match the stored element bbox')
+  }
+  assert.equal(elements[2].screenshot, 'skipped: sensitive path')
+  assert.equal(elements[2].url, `${base}/login`)
+  assert.equal(Object.hasOwn(elements[2], 'text'), false)
+  assert.equal(Object.hasOwn(elements[2], 'attrs'), false)
+  assert.equal((await readdir(folder)).filter(name => name.endsWith('.png')).length, 2)
+  const markdown = await readFile(join(folder, 'findings.md'), 'utf8')
+  assert(markdown.includes('Admin action needs clearer copy') && markdown.includes('Viewer should not have this action') && markdown.includes('skipped: sensitive path'))
+  for (const output of [await readFile(join(userData, 'state.json'), 'utf8'), JSON.stringify(exported), markdown]) {
+    for (const secret of ['SYNTHETIC-RECOVERY', 'SYNTHETIC-RESET', 'SYNTHETIC-FRAGMENT', 'SYNTHETIC-ATTRIBUTE'])
+      assert(!output.includes(secret), 'Sensitive metadata must not reach state or export')
+  }
+  await page.locator('#copy-path').click()
+  assert.equal(await application!.evaluate(({ clipboard }) => clipboard.readText()), folder)
+  console.log('PASS export contains role-labelled JSON/Markdown, two outlined PNGs, sensitive-path skip and working copy-path')
+
+  // The second slice starts with a fresh pair of unsent findings.
+  const context = 'Admin role, Example Org workspace'
+  await paneMenu(0, 'Edit')
+  await page.locator('#pane-context').fill(context)
+  await page.getByRole('button', { name: 'Save pane', exact: true }).click()
+  await page.waitForFunction(value => window.review.load().then(({ state }) => state.panes[0].context === value), context)
+  const paneState = await page.evaluate(async value => {
+    const state = (await window.review.load()).state
+    const next = await window.review.savePanes(state.panes.map((pane, index) => ({ ...pane, context: index === 0 ? value : 'Viewer role context' })), state.revision)
+    let staleRejected = false
+    try { await window.review.savePanes(state.panes, state.revision) } catch { staleRejected = true }
+    if (!staleRejected) throw new Error('Stale pane writes must not overwrite newer state')
+    return next
+  }, context)
+  await page.locator('#general-note').click()
+  await page.locator('#general-text').fill('General note without page data')
+  await page.getByRole('button', { name: 'Save general note', exact: true }).click()
+  await page.locator('#general-dialog').waitFor({ state: 'hidden' })
+  await annotate(1, '#action', 'Fresh viewer issue')
+  await page.waitForFunction(() => document.getElementById('count')?.textContent === '2')
+  const fresh = (await page.evaluate(async () => (await window.review.load()).state)).findings
+  const general = fresh.find(item => item.note === 'General note without page data')!
+  const element = fresh.find(item => item.note === 'Fresh viewer issue')!
+  assert.equal(general.kind, 'general')
+  for (const field of ['url', 'selector', 'screenshot']) assert.equal(Object.hasOwn(general, field), false)
+  assert.equal(element.kind, 'element')
+  if (element.kind !== 'element') throw new Error('Expected element finding')
+  const card = page.locator('.finding').filter({ hasText: 'Fresh viewer issue' })
+  const thumbnail = card.locator('img')
+  await thumbnail.waitFor({ state: 'visible' })
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.finding img')).some(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))
+  await thumbnail.click()
+  await page.locator('#screenshot-dialog').waitFor({ state: 'visible' })
+  await page.waitForFunction(() => ((document.getElementById('screenshot-full') as HTMLImageElement | null)?.naturalWidth ?? 0) > 0)
+  await page.getByRole('button', { name: 'Close screenshot' }).click()
+  await card.getByRole('button', { name: 'Copy', exact: true }).click()
+  const singleClipboard = await application!.evaluate(({ clipboard }) => clipboard.readText())
+  assert(singleClipboard.includes(join(userData, 'captures', element.screenshot)))
+  assert.equal((await page.evaluate(async () => (await window.review.load()).state)).findings.find(item => item.id === element.id)?.exportedAt, undefined)
+
+  await page.locator('#filter-status').selectOption('unsent')
+  await page.locator('#filter-kind').selectOption('general')
+  await page.locator('#filter-search').fill('without page')
+  assert.equal(await page.locator('.finding').count(), 1)
+  const allPanes = await page.locator('#filter-pane option').first().getAttribute('value')
+  assert.notEqual(allPanes, null)
+  await page.locator('#filter-pane').selectOption(paneState.panes[1].id)
+  assert.equal(await page.locator('.finding').count(), 0)
+  await page.locator('#filter-pane').selectOption(allPanes!)
+  await page.locator('#filter-kind').selectOption('all')
+  await page.locator('#filter-search').fill('')
+  await page.locator('#select-shown').click()
+  assert.equal(await page.locator('.finding input:checked').count(), 2)
+  await page.locator('#clear-selection').click()
+  assert.equal(await page.locator('.finding input:checked').count(), 0)
+  await card.getByRole('checkbox').check()
+  await page.locator('#copy-agent').click()
+  await page.waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(item => item.id === id)?.exportedAt), element.id)
+  const clipboard = await application!.evaluate(({ clipboard }) => clipboard.readText())
+  const afterCopy = (await page.evaluate(async () => (await window.review.load()).state))
+  assert.equal(afterCopy.findings.find(item => item.id === general.id)?.exportedAt, undefined)
+  assert(clipboard.includes('Fresh viewer issue') && !clipboard.includes('General note without page data'))
+  assert(afterCopy.lastExport)
+  const copiedExport = JSON.parse(await readFile(join(afterCopy.lastExport, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(copiedExport.findings.map(item => item.id), [element.id])
+  const pngPaths = (await readdir(afterCopy.lastExport)).filter(name => name.endsWith('.png'))
+  assert.equal(pngPaths.length, 1)
+  assert(clipboard.includes(join(afterCopy.lastExport, pngPaths[0])))
+  assert.equal((await readFile(join(afterCopy.lastExport, pngPaths[0]))).subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  await page.locator('#export').click()
+  await page.waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(item => item.id === id)?.exportedAt), general.id)
+  const generalExport = (await page.evaluate(async () => (await window.review.load()).state)).lastExport!
+  const generalJson = JSON.parse(await readFile(join(generalExport, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(generalJson.findings.map(item => item.id), [general.id])
+  assert.equal(generalJson.findings[0].kind, 'general')
+  await page.locator('#filter-status').selectOption('sent')
+  await card.getByRole('checkbox').check()
+  await page.locator('#export').click()
+  await page.waitForFunction(({ id, previous }) => window.review.load().then(({ state }) =>
+    state.findings.find(item => item.id === id)?.exportedAt !== previous),
+  { id: element.id, previous: afterCopy.findings.find(item => item.id === element.id)!.exportedAt })
+  const resent = (await page.evaluate(async () => (await window.review.load()).state))
+  const resentJson = JSON.parse(await readFile(join(resent.lastExport!, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(resentJson.findings.map(item => item.id), [element.id])
+
+  // Copy an existing finding after changing its pane context: sending uses live context.
+  await page.evaluate(id => window.review.copyFinding(id), paneState.findings[0].id)
+  assert((await application!.evaluate(({ clipboard }) => clipboard.readText())).includes(context))
+  await page.locator('.pane').nth(1).getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(() => (document.querySelectorAll('webview')[1] as Electron.WebviewTag)?.getWebContentsId() > 0)
+  await page.waitForFunction(async () => (await window.review.load()).state.panes[1].width === 390)
+  const viewerId = (await guestIds())[1]
+  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  const viewerUrlInput = page.locator('.pane').nth(1).getByLabel('Page URL')
+  await viewerUrlInput.blur()
+  const unfocusedWidth = (await viewerUrlInput.boundingBox())!.width
+  assert(unfocusedWidth >= 120, `Unfocused URL width ${unfocusedWidth} must be at least 120px`)
+  await viewerUrlInput.focus()
+  const focusedWidth = (await viewerUrlInput.boundingBox())!.width
+  assert(focusedWidth > unfocusedWidth, `Focused URL width ${focusedWidth} must exceed ${unfocusedWidth}`)
+  assert.equal(await guestValue(viewerId, 'window.innerWidth'), 390)
+  const leftBefore = await page.locator('webview').nth(0).evaluate(element => Math.round(element.getBoundingClientRect().width))
+  const gap = await page.locator('.pane-gap').first().boundingBox()
+  assert(gap)
+  await page.mouse.move(gap.x + gap.width / 2, gap.y + gap.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(gap.x + gap.width / 2 + 24, gap.y + gap.height / 2, { steps: 3 })
+  await page.mouse.up()
+  await page.waitForFunction(async () => {
+    const panes = (await window.review.load()).state.panes
+    return panes[1].width === 366
+  })
+  assert.equal((await page.evaluate(async () => (await window.review.load()).state)).panes[0].width, leftBefore + 24)
+  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 366)
+  await page.locator('.pane').nth(1).getByLabel('Viewport width').selectOption('390')
+  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  await guestValue(viewerId, 'window.markerForHide = "still-here"; window.scrollTo(0, 400)')
+  const viewerUrl = await guestValue(viewerId, 'location.href')
+  const viewerScroll = await guestValue(viewerId, 'window.scrollY')
+  await paneMenu(1, 'Edit')
+  await page.locator('#pane-context').fill('Viewer role context, edited')
+  await page.locator('#pane-colour').selectOption('#7fdcaa')
+  await page.getByRole('button', { name: 'Save pane', exact: true }).click()
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes[1].colour === '#7fdcaa' && state.panes[1].context === 'Viewer role context, edited'))
+  assert.equal((await guestIds())[1], viewerId)
+  assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
+  await paneMenu(1, 'Hide')
+  await page.getByRole('button', { name: 'Restore Viewer' }).click()
+  assert.equal((await guestIds())[1], viewerId)
+  assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
+  assert.equal(await guestValue(viewerId, 'location.href'), viewerUrl)
+  assert.equal(await guestValue(viewerId, 'window.scrollY'), viewerScroll)
+
+  await exerciseShortcuts(viewerId, 'shell')
+  await exerciseShortcuts(viewerId, 'guest')
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-topbar').click()
+  await page.locator('#restore-topbar').click()
+  assert.equal((await guestIds())[1], viewerId)
+  assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
+
+  // target=_blank and the native-menu handler share role session and insert after source.
+  await guestValue(viewerId, 'window.scrollTo(0, 0)')
+  await clickElement(1, '#new-pane')
+  await page.waitForFunction(() => document.querySelectorAll('webview').length === 3)
+  let linked = (await page.evaluate(async () => (await window.review.load()).state)).panes
+  assert.equal(linked[2].label, 'Viewer 2')
+  assert.equal(linked[2].session, linked[1].session)
+  assert.equal(linked[2].context, linked[1].context)
+  assert.equal(linked[2].colour, linked[1].colour)
+  await waitRole((await guestIds())[2], 'viewer')
+  await page.evaluate(({ id, url }) => window.review.openLink(id, url, 'pane'), { id: linked[1].id, url: `${base}/menu` })
+  linked = (await page.evaluate(async () => (await window.review.load()).state)).panes
+  assert.equal(linked[2].label, 'Viewer 3')
+  assert.equal(linked[2].session, linked[1].session)
+  assert.equal(linked[2].context, linked[1].context)
+  assert.equal(linked[2].colour, linked[1].colour)
+  assert.equal(linked[3].label, 'Viewer 2')
+  const rejected = await page.evaluate(async ({ id }) => {
+    try { await window.review.openLink(id, 'javascript:alert(1)', 'external'); return false } catch { return true }
+  }, { id: linked[1].id })
+  assert(rejected)
+
+  await paneMenu(1, 'Hide')
+  await page.getByRole('button', { name: 'Hide findings' }).click()
+  await application!.close(); application = undefined
+  await launch()
+  const restored = (await page.evaluate(async () => (await window.review.load()).state))
+  assert.equal(restored.panes[0].context, context)
+  assert.equal(restored.panes[1].hidden, true)
+  assert.equal(restored.panes[1].width, 390)
+  assert.equal(restored.chrome.sidebarHidden, true)
+  assert(restored.findings.some(item => item.id === general.id && item.kind === 'general'))
+  await page.getByRole('button', { name: 'Restore Viewer' }).click()
+  await page.waitForFunction(async () => await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
+  console.log('PASS slice two copy, general notes, previews, filters, viewport, chrome, linked panes and persistence')
+  await page.locator('#expand-findings').click()
+  for (const note of ['Selected export note', 'Unselected export note']) {
+    await page.locator('#general-note').click()
+    await page.locator('#general-text').fill(note)
+    await page.getByRole('button', { name: 'Save general note', exact: true }).click()
+    await page.locator('#general-dialog').waitFor({ state: 'hidden' })
+  }
+  await page.locator('#filter-status').selectOption('unsent')
+  await page.locator('.finding').filter({ has: page.getByText('Selected export note', { exact: true }) }).getByRole('checkbox').check()
+  await page.locator('#export').click()
+  await page.waitForFunction(() => window.review.load().then(({ state }) => !!state.findings.find(item => item.note === 'Selected export note')?.exportedAt))
+  const selective = (await page.evaluate(async () => (await window.review.load()).state))
+  assert.equal(selective.findings.find(item => item.note === 'Unselected export note')?.exportedAt, undefined)
+  const selectiveJson = JSON.parse(await readFile(join(selective.lastExport!, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(selectiveJson.findings.map(item => item.note), ['Selected export note'])
+  const unsentId = selective.findings.find(finding => finding.note === 'Unselected export note')!.id
+  const beforeArchiveAll = await readFile(join(userData, 'state.json'), 'utf8')
+  await mkdir(join(userData, 'state.json.tmp'))
+  assert(await page.evaluate(async () => {
+    try { await window.review.archiveAllSent(); return false } catch { return true }
+  }))
+  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)), selective)
+  assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), beforeArchiveAll)
+  await rm(join(userData, 'state.json.tmp'), { recursive: true })
+  await page.locator('#archive-all-sent').click()
+  await page.waitForFunction(() => (document.getElementById('archive-all-sent') as HTMLButtonElement).disabled)
+  const archived = await page.evaluate(async () => (await window.review.load()).state)
+  assert(archived.findings.filter(finding => finding.exportedAt).every(finding => finding.archivedAt))
+  assert.equal(archived.findings.find(finding => finding.id === unsentId)?.archivedAt, undefined)
+  assert.equal(await page.locator('.finding').count(), 1)
+  assert.equal(await page.locator('#count').textContent(), '1')
+  const capturePath = join(userData, 'captures', element.screenshot)
+  const retainedCapture = await readFile(capturePath)
+
+  const archivedStateFile = await readFile(join(userData, 'state.json'), 'utf8')
+  await mkdir(join(userData, 'state.json.tmp'))
+  const archiveFailures = await page.evaluate(async ({ unsentId, archivedId }) => {
+    const operations = [
+      () => window.review.archiveFindings([unsentId]),
+      () => window.review.restoreFindings([archivedId]),
+      () => window.review.deleteArchivedFindings([archivedId])
+    ]
+    const rejected: boolean[] = []
+    for (const operation of operations) {
+      try { await operation(); rejected.push(false) } catch { rejected.push(true) }
+    }
+    return { rejected, state: (await window.review.load()).state }
+  }, { unsentId, archivedId: element.id })
+  assert.deepEqual(archiveFailures.rejected, [true, true, true])
+  assert.deepEqual(archiveFailures.state, archived)
+  assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), archivedStateFile)
+  assert((await readFile(capturePath)).equals(retainedCapture))
+  await rm(join(userData, 'state.json.tmp'), { recursive: true })
+  const archiveValidation = await page.evaluate(async ({ activeId, archivedId }) => {
+    const unknown = '00000000-0000-4000-8000-000000000000'
+    const operations = [window.review.archiveFindings, window.review.restoreFindings, window.review.deleteArchivedFindings]
+    const rejected: boolean[] = []
+    for (const operation of operations) {
+      for (const ids of [[], [unknown], [archivedId, unknown], [archivedId, archivedId], ['../../state.json']]) {
+        try { await operation(ids); rejected.push(false) } catch { rejected.push(true) }
+      }
+    }
+    try { await window.review.deleteArchivedFindings([activeId]); rejected.push(false) } catch { rejected.push(true) }
+    return { rejected, state: (await window.review.load()).state }
+  }, { activeId: unsentId, archivedId: element.id })
+  assert(archiveValidation.rejected.every(Boolean))
+  assert.deepEqual(archiveValidation.state, archived)
+  console.log('PASS archive-all-sent preserves unsent notes; archive/restore/delete validate IDs and preserve state/PNGs on failed writes')
+
+  await page.locator('#filter-archive').selectOption('archived')
+  await page.locator('#filter-status').selectOption('all')
+  const archivedCard = page.locator(`.finding[data-finding-id="${element.id}"]`)
+  assert((await archivedCard.textContent())?.includes('Archived '))
+  const originalSentAt = archived.findings.find(finding => finding.id === element.id)!.exportedAt
+  await archivedCard.getByRole('button', { name: 'Restore', exact: true }).click()
+  await archivedCard.waitFor({ state: 'hidden' })
+  const restoredFinding = (await page.evaluate(async () => (await window.review.load()).state)).findings.find(finding => finding.id === element.id)!
+  assert.equal(restoredFinding.archivedAt, undefined)
+  assert.equal(restoredFinding.exportedAt, originalSentAt)
+  await page.locator('#filter-archive').selectOption('active')
+  await archivedCard.getByRole('button', { name: 'Archive', exact: true }).click()
+  await archivedCard.waitFor({ state: 'hidden' })
+  await page.locator('#general-note').click()
+  await page.locator('#general-text').fill('Archived draft excluded from default sending')
+  await page.getByRole('button', { name: 'Save general note', exact: true }).click()
+  await page.locator('#general-dialog').waitFor({ state: 'hidden' })
+  const draft = (await page.evaluate(async () => (await window.review.load()).state)).findings.find(finding => finding.note === 'Archived draft excluded from default sending')!
+  const draftCard = page.locator(`.finding[data-finding-id="${draft.id}"]`)
+  await draftCard.getByRole('checkbox').check()
+  await page.locator('#archive-selection').click()
+  await draftCard.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#count').textContent(), '1')
+  await page.locator('#copy-agent').click()
+  await page.waitForFunction(() => document.getElementById('count')?.textContent === '0')
+  const defaultCopied = await page.evaluate(async () => (await window.review.load()).state)
+  const defaultJson = JSON.parse(await readFile(join(defaultCopied.lastExport!, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(defaultJson.findings.map(finding => finding.id), [unsentId])
+  const defaultClipboard = await application!.evaluate(({ clipboard }) => clipboard.readText())
+  assert(defaultClipboard.includes('Unselected export note'))
+  assert(!defaultClipboard.includes(draft.note) && !defaultClipboard.includes(element.note))
+  assert.equal(defaultCopied.findings.find(finding => finding.id === draft.id)?.exportedAt, undefined)
+  assert(defaultCopied.findings.find(finding => finding.id === draft.id)?.archivedAt)
+  await page.locator('#filter-archive').selectOption('all')
+  assert.equal(await page.locator('.finding').count(), defaultCopied.findings.length)
+  await page.locator('#filter-archive').selectOption('archived')
+  await draftCard.getByRole('checkbox').check()
+  await page.locator('#copy-agent').click()
+  await page.waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(finding => finding.id === id)?.exportedAt), draft.id)
+  const explicitCopied = await page.evaluate(async () => (await window.review.load()).state)
+  assert(explicitCopied.findings.find(finding => finding.id === draft.id)?.archivedAt)
+  const explicitJson = JSON.parse(await readFile(join(explicitCopied.lastExport!, 'findings.json'), 'utf8')) as { findings: Finding[] }
+  assert.deepEqual(explicitJson.findings.map(finding => finding.id), [draft.id])
+  assert((await application!.evaluate(({ clipboard }) => clipboard.readText())).includes(draft.note))
+  console.log('PASS card/selection archive, restore round-trip, all views and active-only default copy with explicit archived sends')
+
+  const exportFolders = (await readdir(join(userData, 'exports'))).sort()
+  const preservedExportJson = await readFile(join(afterCopy.lastExport!, 'findings.json'), 'utf8')
+  const preservedExportPng = await readFile(join(afterCopy.lastExport!, pngPaths[0]))
+  page.once('dialog', dialog => dialog.accept())
+  await archivedCard.getByRole('button', { name: 'Delete permanently', exact: true }).click()
+  await archivedCard.waitFor({ state: 'hidden' })
+  const afterDelete = await page.evaluate(async () => (await window.review.load()).state)
+  assert(!afterDelete.findings.some(finding => finding.id === element.id))
+  await assert.rejects(readFile(capturePath), { code: 'ENOENT' })
+  assert.deepEqual((await readdir(join(userData, 'exports'))).sort(), exportFolders)
+  assert.equal(await readFile(join(afterCopy.lastExport!, 'findings.json'), 'utf8'), preservedExportJson)
+  assert((await readFile(join(afterCopy.lastExport!, pngPaths[0]))).equals(preservedExportPng))
+  const archivedBeforeRelaunch = afterDelete.findings.filter(finding => finding.archivedAt).map(finding => [finding.id, finding.archivedAt])
+  await application!.close(); application = undefined
+  await launch()
+  assert.equal(await page.locator('#filter-archive').inputValue(), 'active')
+  const archiveRelaunch = await page.evaluate(async () => (await window.review.load()).state)
+  assert.deepEqual(archiveRelaunch.findings.filter(finding => finding.archivedAt).map(finding => [finding.id, finding.archivedAt]), archivedBeforeRelaunch)
+  assert.equal(await page.locator('.finding').count(), archiveRelaunch.findings.filter(finding => !finding.archivedAt).length)
+  assert(!archiveRelaunch.findings.some(finding => finding.id === element.id))
+  await page.locator('#filter-archive').selectOption('archived')
+  const relaunchedDraft = page.locator(`.finding[data-finding-id="${draft.id}"]`)
+  await relaunchedDraft.waitFor()
+  assert((await relaunchedDraft.textContent())?.includes('Archived '))
+  console.log('PASS permanent delete removes capture PNG but preserves exports; archive state survives relaunch with Active as default')
+  const capResult = await page.evaluate(async () => {
+    const state = (await window.review.load()).state
+    const template = state.panes[0]
+    const panes = [...state.panes]
+    while (panes.length < 16) {
+      const id = `cap-${panes.length}`
+      panes.push({ ...template, id, session: id, label: id, hidden: true })
+    }
+    await window.review.savePanes(panes, state.revision)
+    try { await window.review.openLink(template.id, template.startUrl, 'pane'); return false } catch { return true }
+  })
+  assert(capResult, 'Opening a link beyond the pane cap must be rejected')
+  console.log('PASS e2e complete (temporary userData only)')
+} finally {
+  if (application) await application.close()
+  const closing = Promise.withResolvers<void>()
+  server.close(error => error ? closing.reject(error) : closing.resolve())
+  await closing.promise
+  await rm(userData, { recursive: true, force: true })
+}

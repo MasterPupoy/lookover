@@ -1,0 +1,32 @@
+{
+  "name": "lookover",
+  "version": "0.1.0",
+  "productName": "Lookover",
+  "description": "Review web pages side by side with isolated logins, screenshot annotations and agent-ready exports",
+  "author": "Odelon Jhey Pacalso",
+  "license": "MIT",
+  "repository": "https://github.com/odjhey/lookover",
+  "main": "out/main/index.js",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/unit.test.ts",
+    "e2e": "bun tests/e2e.ts",
+    "dist": "bun run build && electron-builder --config electron-builder.yml --publish never"
+  },
+  "dependencies": { "zod": "^4.0.0" },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^24.0.0",
+    "electron": "45.6.1",
+    "electron-vite": "6.0.0",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  },
+  "trustedDependencies": ["electron", "esbuild"]
+}

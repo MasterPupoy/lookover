@@ -1,0 +1,63 @@
+# Local use
+
+Run `bun install`, then `bun run dev`. Choose **+ Pane** with its role label and HTTP(S) start URL. Sign in directly inside each pane. Newly added panes have independent `persist:<session>` partitions; existing panes migrate with `session = pane ID`, keeping their cookies and storage unchanged. Link-opened panes deliberately share their source pane's session. Editing a start URL navigates that pane; ordinary navigation does not replace its saved start URL. Removing a pane keeps its saved session and findings; it does not erase site data.
+
+Toggle **Pick** in a pane toolbar, hover to see the orange outline, then click. The click is intercepted before page handlers. Escape cancels. A finding and its screenshot are saved immediately, and a note dialog opens. Closing the dialog keeps the finding. Each captured PNG has a small thumbnail on the right of its card; click it to inspect the full-size image. Skipped screenshots explain why. Cards say **Not sent yet** or **Sent <time>**: this is the local hand-off status, not screenshot progress. Edit or delete unsent notes before handing them off.
+
+While a screenshot is being captured, wheel, touch-scroll and keyboard input are blocked until capture finishes. If the page moves or resizes programmatically, capture is rejected; pick the element again. In-page navigation also cancels pick mode.
+
+## General notes and pane context
+
+**+ Note**, available in either the expanded or collapsed findings rail, creates a standalone note, optionally associated with a pane/role. General notes never collect a page URL, selector, screenshot or other page data. They queue and copy/export alongside element findings.
+
+Each pane has editable **Context** in its **Edit** menu/dialog, shown as truncated toolbar text with its full value on hover. In a narrow pane, the full context is available in the pane menu instead. Use it for reviewer-supplied facts such as the test identity, organization and feature settings; do not put passwords or secrets in it. Copies and exports include a **Panes** section with the referenced panes' current labels and contexts. Findings retain capture-time pane snapshots as fallback only when their pane has been removed. If a removed pane had different contexts at different capture times, the Panes section preserves those distinct snapshots and identifies their findings with `findingIds`.
+
+## Pane layout and chrome
+
+The app bar combines pane chips, **+ Pane**, inline status, **Toolbars**, **Findings**, and **More app options**. Its More menu contains **Sensitive paths** and the top-bar toggle. On macOS this bar shares the native hidden-inset title bar; its blank space drags the window, while controls do not.
+
+Use a pane's **menu** for **Edit**, **Hide**, and **Remove**. **Hide** parks it offscreen and changes its app-bar chip to a dashed **Restore <role>** control; the existing webview stays attached, preserving its document, URL, login, JavaScript state and scroll position. Restoring does not reload it. Hidden state and widths persist, although app restart still loads each pane's saved start URL. Layout, colour and chrome changes never move or re-create a live webview.
+
+Choose **390**, **768**, **1280** or **Fill** for the guest viewport width. Numeric values are CSS-pixel viewport widths, not outer-pane widths. Drag a gap between adjacent visible panes to resize both; focus the separator and use arrow keys for keyboard resizing. Wide panes scroll horizontally rather than silently shrinking.
+
+Each pane has a role colour, also used in its app-bar chip, page-edge line and finding markers. The operator-confirmed palette, in order, is blue `#82bdff`, orange `#ffb37a`, violet `#c9b3ff`, green `#7fdcaa`, pink `#ff9fc6`, yellow `#f2d675`. New panes take the first unused colour; after all six are used the palette wraps. Existing panes without a colour migrate in order while preserving explicit colours. **Edit** can change it; link-opened panes inherit their source colour. Colour is visual pane state, not part of exported review context. Removed/unassociated panes use a neutral finding marker.
+
+**Findings** collapses the 300px rail to a 44px strip with expand, unsent count, **+ Note**, and **Copy for agent**. Expanded rail filters appear as compact chips and all card/selection/archive actions remain available. The Copy tooltip explains selection/default-send scope. **Toolbars** hides/shows the one-row pane toolbars. Shortcuts work in the shell and focused guest panes: **Cmd/Ctrl+Shift+F** (findings), **Cmd/Ctrl+Shift+T** (app bar), **Cmd/Ctrl+Shift+B** (pane toolbars). These preferences persist. A **Show top bar** control remains reachable while the app bar is hidden.
+
+## Opening links
+
+Right-click a link for **Open in new pane**, **Open here**, or **Open in system browser**. HTTP(S) links using `target=_blank` or `window.open` open another pane instead of a native popup. The new pane is inserted after its source, uses the same session, inherits its context and colour, and gets the next available numbered label. The app refuses additional panes at the 16-pane limit with a status message. Only HTTP(S) URLs may open in the system browser; browser permissions remain denied.
+
+## Storage and exports
+
+All app-owned data lives under Electron's `app.getPath('userData')`, in the product-name directory under the platform's application-data location (see [README](../README.md#data-and-privacy)): `state.json`, `captures/`, browser session data, and `exports/`. To isolate a development or test run:
+
+```sh
+REVIEW_USER_DATA=/absolute/path/to/disposable-data bun run dev
+```
+
+Do not share the same user-data directory between running app instances. E2E always creates and removes its own temporary directory and does not use real accounts.
+
+**Export batch** writes `exports/<timestamp>/findings.json`, `findings.md`, and `NN-<role-and-tag>.png`. JSON is authoritative and includes both findings and a `panes` section; Markdown is rendered from it with relative screenshot paths. **Copy for agent** writes the same durable export folder, then copies Markdown with absolute PNG paths. Both actions mark the chosen findings **Sent**; neither contacts or runs an agent. The folder path is shown with **Copy path**. A card's **Copy** copies just that finding and its pane context, using absolute paths in `captures/`, without changing sent status. Such paths remain valid while that finding is retained.
+
+Filter findings by pane/role, archive view, status, kind and note/text/URL/selector search. Check cards individually or use **Select all shown**; **Clear selection** clears chosen cards. With a selection, both batch buttons show its count and act only on those findings, including previously sent findings (re-sending updates their sent time). Without a selection, they act on all unsent **active** findings, even if some are filtered out. Archived findings require explicit selection. Filters and selection are view state and reset on restart.
+
+State changes are published only after the state file is successfully replaced. Failed writes leave the previous panes, settings, notes and queue intact; export failures leave sent timestamps unchanged and report an error in the status bar. An incomplete export folder may remain for diagnosis. If copying succeeded but the state write failed, the clipboard may contain the batch while its findings remain unsent. Existing slice-one state loads automatically without dropping findings; old exported findings display as **Sent**.
+
+Pane-list writes use a state revision so a delayed edit cannot silently overwrite a new pane opened by a guest page. A stale edit is refused with “Panes changed in another action. Try again.”; the latest panes are shown before retrying.
+
+## Archive and permanent deletion
+
+The archive filter defaults to **Active**; choose **Archived** or **All** to see archived notes. **Archive** on a card and **Archive selection** deliberately archive the chosen findings, including unsent ones. **Archive all sent** archives only active sent findings, never unsent ones. Archiving keeps notes, screenshots and exports, preserves sent status, and saves an archive timestamp. Archive and restore actions clear the selection so hidden cards are not accidentally sent.
+
+Archived cards show **Archived <time>**, **Restore**, and **Delete permanently**. Restore returns a finding to the active list without changing its sent time. Permanent deletion asks for confirmation, removes the finding and its local capture PNG (if any), and never alters existing export folders. State is saved before any PNG is removed: a failed state write leaves both intact. If subsequent PNG cleanup fails, the removed finding stays deleted and the app reports the cleanup error; a missing PNG is already considered removed.
+
+Archive state persists across restart. Existing findings load as active. The badge counts unsent active findings; an archived unsent note is excluded from default copies and exports until it is restored or explicitly selected in Archived/All. Per-card **Copy** remains a deliberate single-finding copy without changing sent or archive status.
+
+## Sensitive content and browsing boundaries
+
+**Sensitive paths** is an editable, case-insensitive list of whole path segments (or sequences), matched anywhere in the decoded URL path, including descendants. Queries are not matched. Defaults cover login/sign-in, MFA/2FA/two-factor, recovery/backup codes and password reset. A matching element finding stores only its ID, pane/role and reviewer context snapshot, URL without query or fragment, title, tag, selector, bounding box, viewport, timestamp, note and `screenshot: skipped: sensitive path` (plus sent timestamp once exported). Element text and attributes are not collected or retained on those pages. JSON, Markdown and per-card copies use the same minimal record. Existing skipped findings are scrubbed when app state is next loaded; already-created export folders are not rewritten. Changes to the sensitive-path list affect future captures only. Do not write secrets into notes/context or use secret-bearing titles/selectors. Input values are never collected by the picker. URLs with embedded credentials are refused.
+
+Guest pages have no Node integration, use context isolation and sandboxing, and cannot invoke the shell's privileged IPC. Browser permission requests are denied. No certificate bypass is installed. The app does not read site credentials or cookies; Chromium alone maintains each session. Thumbnail/full-size images are served by a local `review-capture:` protocol limited to known PNG files in `captures/`, never base64 in state or IPC. Screenshots and selected page text can contain sensitive application data on non-excluded paths, so keep user data and exported files private.
+
+No synced navigation, agent execution, MCP endpoint or selector re-location after reload is included. Frames can be selected as outer elements; the picker does not inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).

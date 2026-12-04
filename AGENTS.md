@@ -1,0 +1,39 @@
+# Desktop review app
+
+Desktop app for live, multi-role review of web pages: side-by-side panes with isolated login sessions, click-to-annotate, and batched export of findings for coding agents.
+
+Product authority: [docs/product/intent.md](docs/product/intent.md). Read it before changing behavior.
+
+## Rules
+
+- Never read, print, log or store target-site credentials. Logins happen by the reviewer typing into a pane.
+- No telemetry and no outbound network calls of the app's own.
+- Guest pages run without Node integration and with context isolation. Expose only narrow IPC.
+- Never move a live `<webview>` in the DOM, re-create it, or hide it with `display:none`: that reloads the guest and loses its page state. Lay panes out with CSS only; park hidden panes offscreen.
+- Do not copy code from Onlook or Agentation.
+- No Git remote and no pushes unless the operator asks.
+- Update `docs/` with any change in behavior.
+
+## Checks
+
+- `bun install` — install dependencies (Electron is a trusted install dependency).
+- `bun run dev` — open the development app.
+- `bun run build` — build main, preloads and renderer into `out/`.
+- `bun run dist` — build and package the current platform into ignored `dist/`; configuration is in `electron-builder.yml`.
+- `bun run typecheck` — TypeScript checks.
+- `bun run test` — selectors, sensitive paths, role-colour migration/assignment, archive/send-set/filter rules and export/copy rendering unit tests.
+- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data; covers sessions, notes, copy/export, archive/restore/permanent deletion, compact layout/guest-area ratios, role colours and chrome shortcuts. Saves fixture screenshots in `/tmp/rg-slice4/`. Run `build` first.
+  On a 1440×900 macOS display, the e2e's temporary app uses simple fullscreen to obtain a true 1440×900 content viewport rather than losing 25px to the menu bar.
+
+## Entry points
+
+- `src/main/index.ts` — window/guest security, atomic state, capture, safe image protocol, link menus/shared-session panes, clipboard and export.
+- `src/preload/index.ts` — narrow shell IPC commands and main-to-shell events.
+- `src/preload/guest.ts` — isolated guest picker, input suppression and element context.
+- `src/renderer/src/index.ts` — pane layout/context, notes, thumbnails, filtering/selection and chrome controls.
+- `src/shared/model.ts` — pane/session, element/general finding and IPC contracts.
+- `src/shared/logic.ts` — selectors, sensitive paths, filter predicates and JSON-led export/Markdown preparation.
+- `src/shared/schema.ts` — IPC validation and legacy state migration.
+- `tests/e2e.ts` — cookie-session fixture and complete local review/export proof.
+
+Storage and operating notes: [docs/local-use.md](docs/local-use.md).

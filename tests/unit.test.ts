@@ -1,0 +1,218 @@
+import { describe, expect, test } from 'bun:test'
+import { buildSelector, cssEscape, defaultSensitivePaths, findingsToSend, initialState, isSensitive, matchesFinding, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName } from '../src/shared/logic'
+import { roleColours, type ElementFinding, type GeneralFinding, type Pane } from '../src/shared/model'
+import { panesSchema, stateSchema } from '../src/shared/schema'
+
+const finding: ElementFinding = {
+  kind: 'element', id: 'test', paneId: 'admin', role: 'Admin', url: 'http://localhost/settings', title: 'Settings',
+  selector: '#save', tag: 'button', text: 'Save', attrs: { id: 'save', role: 'button' },
+  bbox: { x: 1, y: 2, width: 50, height: 30 }, viewport: { width: 600, height: 800 },
+  timestamp: '2026-12-04T00:00:00.000Z', note: 'Use clearer copy', screenshot: '01-admin-button.png'
+}
+describe('selectors', () => {
+  test('uses nearest stable identifier with descendant path', () => {
+    expect(buildSelector([{ tag: 'div', id: 'root', nth: 1 }, { tag: 'button', nth: 2 }])).toBe('#root > button:nth-of-type(2)')
+    expect(buildSelector([{ tag: 'div', id: 'root', nth: 1 }, { tag: 'button', id: 'save', nth: 2 }])).toBe('#save')
+  })
+  test('escapes IDs and test identifiers', () => {
+    expect(cssEscape('1:a.b')).toBe('\\31 \\:a\\.b')
+    expect(cssEscape('-')).toBe('\\-')
+    expect(buildSelector([{ tag: 'button', testId: 'save "now"', nth: 1 }])).toBe('[data-testid=save\\ \\"now\\"]')
+  })
+  test('falls back to full nth-of-type path', () => {
+    expect(buildSelector([{ tag: 'html', nth: 1 }, { tag: 'body', nth: 1 }, { tag: 'p', nth: 3 }])).toBe('html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(3)')
+  })
+})
+describe('sensitive paths', () => {
+  test('matches segments case-insensitively, decoded and nested', () => {
+    for (const path of ['/login', '/auth/LOGIN/callback', '/%6cogin', '/account/two-factor/enroll', '/recovery-codes'])
+      expect(isSensitive(`https://example.test${path}`, defaultSensitivePaths)).toBe(true)
+  })
+  test('does not match substrings or query strings', () => {
+    for (const path of ['/login-help', '/reports?returnTo=/login', '/blog/mfabulous'])
+      expect(isSensitive(`https://example.test${path}`, defaultSensitivePaths)).toBe(false)
+  })
+  test('allows editable multi-segment entries and fails closed on malformed URLs', () => {
+    expect(isSensitive('https://example.test/a/security/setup/step', ['/security/setup'])).toBe(true)
+    expect(isSensitive('https://example.test/a/security', ['/security/setup'])).toBe(false)
+    expect(isSensitive('not a URL', [])).toBe(true)
+  })
+  test('recovery container text, attributes and reset-token URLs never reach state or export', () => {
+    const legacy: ElementFinding = {
+      ...finding, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606',
+      tag: 'div', selector: '#recovery-codes',
+      url: 'https://example.test/recovery-codes?reset_token=SYNTHETIC-RESET-TOKEN#SYNTHETIC-FRAGMENT',
+      text: 'SYNTHETIC-RECOVERY-CODE-ONE SYNTHETIC-RECOVERY-CODE-TWO',
+      attrs: { 'aria-label': 'SYNTHETIC-ATTRIBUTE-SECRET' }, screenshot: 'skipped: sensitive path'
+    }
+    const minimal = redactSensitiveFinding(legacy)
+    const state = stateSchema.parse({ ...initialState(), findings: [legacy] })
+    expect(state.findings[0]).toEqual({ ...minimal, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
+    expect(minimal.url).toBe('https://example.test/recovery-codes')
+    expect(Object.keys(minimal).sort()).toEqual([
+      'kind', 'id', 'paneId', 'role', 'url', 'title', 'tag', 'selector', 'bbox',
+      'viewport', 'timestamp', 'note', 'screenshot'
+    ].sort())
+    const exported = JSON.stringify({ findings: state.findings })
+    const markdown = renderMarkdown([legacy], finding.timestamp)
+    for (const output of [JSON.stringify(state), exported, markdown]) {
+      for (const secret of ['SYNTHETIC-RECOVERY', 'SYNTHETIC-RESET', 'SYNTHETIC-FRAGMENT', 'SYNTHETIC-ATTRIBUTE'])
+        expect(output).not.toContain(secret)
+    }
+    const rendered = JSON.parse(markdown.split('```json\n')[1].split('\n```')[0])
+    expect(rendered).toEqual(minimal)
+  })
+})
+describe('export rendering', () => {
+  test('includes every captured field and the screenshot reference', () => {
+    const output = renderMarkdown([finding], finding.timestamp)
+    for (const value of ['Admin', 'http://localhost/settings', '#save', 'Use clearer copy', '01-admin-button.png', 'viewport', 'bbox', 'attrs', 'timestamp']) expect(output).toContain(value)
+    const block = output.split('```json\n')[1].split('\n```')[0]
+    expect(JSON.parse(block)).toEqual(finding)
+  })
+  test('keeps notes with code fences valid and sensitive skips explicit', () => {
+    const output = renderMarkdown([{ ...finding, note: '```danger\n# heading', screenshot: 'skipped: sensitive path' }], finding.timestamp)
+    expect(output.match(/```/g)?.length).toBe(2)
+    expect(output).toContain('skipped: sensitive path')
+    expect(JSON.parse(output.split('```json\n')[1].split('\n```')[0]).note).toBe('```danger\n# heading')
+  })
+  test('makes safe numbered screenshot names and rejects credential URLs', () => {
+    expect(screenshotName({ ...finding, role: '../../Admin' }, 1)).toBe('02-admin-button.png')
+    expect(() => pageUrl('https://user:secret@example.test')).toThrow()
+    expect(() => pageUrl('file:///etc/passwd')).toThrow()
+  })
+})
+
+describe('role colours', () => {
+  test('assigns the first unused palette colour and wraps after all six', () => {
+    expect(roleColours).toEqual(['#82bdff', '#ffb37a', '#c9b3ff', '#7fdcaa', '#ff9fc6', '#f2d675'])
+    expect(nextRoleColour([])).toBe(roleColours[0])
+    expect(nextRoleColour([roleColours[1], roleColours[0], roleColours[3]])).toBe(roleColours[2])
+    expect(nextRoleColour([...roleColours])).toBe(roleColours[0])
+    expect(nextRoleColour([...roleColours, roleColours[0]])).toBe(roleColours[1])
+  })
+
+  test('migrates missing colours in order while preserving explicit colours', () => {
+    const legacy = Array.from({ length: 8 }, (_, index) => ({
+      id: `pane-${index}`, label: `Pane ${index}`, startUrl: 'http://localhost/',
+      ...(index === 1 ? { colour: roleColours[3] } : {})
+    }))
+    const panes = panesSchema.parse(legacy)
+    expect(panes.map(pane => pane.colour)).toEqual([
+      roleColours[0], roleColours[3], roleColours[1], roleColours[2],
+      roleColours[4], roleColours[5], roleColours[0], roleColours[1]
+    ])
+    const state = stateSchema.parse({ ...initialState(), panes: legacy })
+    expect(state.panes).toEqual(panes)
+    expect(() => panesSchema.parse([{ ...legacy[0], colour: '#000000' }])).toThrow()
+    expect(() => stateSchema.parse({ ...initialState(), panes: [{ ...legacy[0], colour: '#000000' }] })).toThrow()
+  })
+})
+
+describe('slice two export and migration', () => {
+  const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: 'current context', colour: roleColours[0] }
+  const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp: finding.timestamp }
+
+  test('migrates legacy panes and findings including sent time', () => {
+    const { kind: _kind, ...oldFinding } = finding
+    const exportedAt = '2026-12-04T01:00:00.000Z'
+    const state = stateSchema.parse({
+      panes: [{ id: 'admin', label: 'Admin', startUrl: 'http://localhost/' }],
+      findings: [{ ...oldFinding, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606', screenshot: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606.png', exportedAt }],
+      sensitivePaths: [], lastExport: null
+    })
+    expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: '', colour: roleColours[0] })
+    expect(state.findings[0]).toMatchObject({ kind: 'element', exportedAt, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
+    expect(state.findings[0].archivedAt).toBeUndefined()
+    expect(state.chrome).toEqual({ sidebarHidden: false, topBarHidden: false, toolbarsHidden: false })
+  })
+
+  test('round-trips general notes without page data and writes absolute screenshot paths', () => {
+    const valid = { ...general, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606' }
+    const state = stateSchema.parse({ ...initialState(), findings: [valid] })
+    expect(state.findings).toEqual([valid])
+    expect(() => stateSchema.parse({ ...initialState(), findings: [{ ...valid, url: 'http://localhost/' }] })).toThrow()
+    const output = renderMarkdown([general, finding, { ...finding, screenshot: 'skipped: sensitive path' }], finding.timestamp, '/tmp/review/captures')
+    expect(output).toContain('General observation')
+    expect(output).toContain('/tmp/review/captures/01-admin-button.png')
+    expect(output).toContain('Screenshot: skipped: sensitive path')
+    expect(output).not.toContain('/tmp/review/captures/skipped:')
+    const first = JSON.parse(output.split('```json\n')[1].split('\n```')[0])
+    expect(first).toEqual(general)
+    for (const field of ['url', 'selector', 'screenshot']) expect(first).not.toHaveProperty(field)
+  })
+
+  test('exports current pane context and groups removed snapshots by context', () => {
+    const snapshot = { id: 'admin', label: 'Old admin', context: 'old context' }
+    const first = { ...finding, paneSnapshot: snapshot }
+    const second: GeneralFinding = { ...general, id: 'second', paneId: 'admin', paneSnapshot: snapshot }
+    const third = { ...second, id: 'third', paneSnapshot: { ...snapshot, context: 'different context' } }
+    const live = prepareExport([first, second], [pane])
+    expect(live.panes).toEqual([{ id: 'admin', label: 'Current admin', context: 'current context', findingIds: ['test', 'second'] }])
+    expect(live.findings.every(record => !('paneSnapshot' in record))).toBe(true)
+    const removed = prepareExport([first, second, third], [])
+    expect(removed.panes).toEqual([
+      { ...snapshot, findingIds: ['test', 'second'] },
+      { ...snapshot, context: 'different context', findingIds: ['third'] }
+    ])
+    expect(JSON.parse(JSON.stringify(removed)).panes).toEqual(removed.panes)
+    const markdown = renderMarkdown(removed.findings, finding.timestamp, undefined, removed.panes)
+    expect(markdown).toContain('## Panes')
+    expect(markdown).toContain('## Findings')
+    expect(JSON.parse(markdown.split('```json\n')[1].split('\n```')[0])).toEqual(removed.panes)
+  })
+
+  test('filters by pane, sent status, kind and case-insensitive searchable fields', () => {
+    const all = { archive: 'active' as const, status: 'all' as const, kind: 'all' as const, query: '' }
+    expect(matchesFinding(finding, { ...all, paneId: 'admin', status: 'unsent', kind: 'element', query: ' #SAVE ' })).toBe(true)
+    for (const query of ['clearer', 'SAVE', 'localhost/settings']) expect(matchesFinding(finding, { ...all, query })).toBe(true)
+    expect(matchesFinding(finding, { ...all, paneId: 'viewer' })).toBe(false)
+    expect(matchesFinding(finding, { ...all, status: 'sent' })).toBe(false)
+    expect(matchesFinding({ ...finding, exportedAt: finding.timestamp }, { ...all, status: 'sent' })).toBe(true)
+    expect(matchesFinding({ ...finding, exportedAt: finding.timestamp }, { ...all, status: 'unsent' })).toBe(false)
+    expect(matchesFinding(general, { ...all, kind: 'general', query: 'observation' })).toBe(true)
+    expect(matchesFinding(general, { ...all, kind: 'element' })).toBe(false)
+    expect(matchesFinding(general, { ...all, query: '#save' })).toBe(false)
+  })
+})
+
+describe('archive', () => {
+  const timestamp = '2026-12-04T02:00:00.000Z'
+  const activeSent = { ...finding, id: 'active-sent', exportedAt: timestamp }
+  const archivedUnsent = { ...finding, id: 'archived-unsent', archivedAt: timestamp }
+  const archivedSent = { ...finding, id: 'archived-sent', exportedAt: timestamp, archivedAt: timestamp }
+  const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp }
+  const findings = [finding, activeSent, archivedUnsent, archivedSent, general]
+
+  test('default sends include only unsent active findings of either kind', () => {
+    expect(findingsToSend(findings).map(finding => finding.id)).toEqual(['test', 'general'])
+    expect(findingsToSend(findings, []).map(finding => finding.id)).toEqual(['test', 'general'])
+    expect(findingsToSend([activeSent, archivedUnsent, archivedSent])).toEqual([])
+  })
+
+  test('explicit sends can include archived sent or unsent findings and keep selection order', () => {
+    expect(findingsToSend(findings, ['archived-sent', 'archived-unsent', 'test']).map(finding => finding.id))
+      .toEqual(['archived-sent', 'archived-unsent', 'test'])
+    expect(() => findingsToSend(findings, ['test', 'missing'])).toThrow('no longer exists')
+  })
+
+  test('archive view composes with status, kind, pane and text filters', () => {
+    const filter = { archive: 'active' as const, status: 'all' as const, kind: 'all' as const, query: '' }
+    expect(findings.filter(finding => matchesFinding(finding, filter)).map(finding => finding.id)).toEqual(['test', 'active-sent', 'general'])
+    expect(findings.filter(finding => matchesFinding(finding, { ...filter, archive: 'archived' })).map(finding => finding.id))
+      .toEqual(['archived-unsent', 'archived-sent'])
+    expect(findings.filter(finding => matchesFinding(finding, { ...filter, archive: 'all' }))).toEqual(findings)
+    expect(matchesFinding(archivedUnsent, { ...filter, archive: 'archived', status: 'unsent', kind: 'element', paneId: 'admin', query: '#SAVE' })).toBe(true)
+    expect(matchesFinding(archivedSent, { ...filter, archive: 'archived', status: 'unsent' })).toBe(false)
+    expect(matchesFinding({ ...general, archivedAt: timestamp }, { ...filter, archive: 'archived', kind: 'general' })).toBe(true)
+  })
+
+  test('archive timestamps survive state migration and sensitive redaction', () => {
+    const sensitive = { ...archivedSent, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606', url: 'http://localhost/login?token=SECRET', screenshot: 'skipped: sensitive path' }
+    const general: GeneralFinding = { kind: 'general', id: '02a51b8a-0b88-4bdf-8f32-3937d2d2079c', note: 'Archived general', timestamp, archivedAt: timestamp }
+    const state = stateSchema.parse({ ...initialState(), findings: [sensitive, general] })
+    expect(state.findings.map(finding => finding.archivedAt)).toEqual([timestamp, timestamp])
+    expect(JSON.stringify(state)).not.toContain('SECRET')
+    expect(redactSensitiveFinding(sensitive).archivedAt).toBe(timestamp)
+  })
+})

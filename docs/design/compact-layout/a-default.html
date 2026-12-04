@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review app mockup · A · Default: two roles + findings rail</title>
+<!-- Static design mockup for the compact-layout slice. Reference only: copy sizes, spacing and colours, not the markup. Page content inside the panes is a stand-in. -->
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+button{font:inherit;font-size:12px;color:#edf2f9;background:#283547;border:1px solid #526079;border-radius:6px;height:26px;padding:0 9px;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button:hover{background:#374b65}
+input{font:inherit}
+a{color:#82bdff}a:hover{color:#b5d8ff}
+</style>
+</head>
+<body>
+<div style="min-height:100vh;display:flex;flex-direction:column;background:#101720;color:#e8edf4;font-size:13px">
+  <header style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:38px;padding:5px 10px 5px 14px;border-bottom:1px solid #334156">
+    <div aria-hidden="true" style="display:flex;gap:8px;margin-right:8px"><span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span></div>
+    <strong style="font-size:13px;letter-spacing:-.2px;margin-right:6px">Review app</strong>
+    <nav aria-label="Panes" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+      <button style="background:#1b2c40;border-color:#82bdff"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#82bdff"></span>Admin</button>
+      <button style="background:#1b2c40;border-color:#ffb37a"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#ffb37a"></span>Vendor</button>
+      <button style="background:transparent;border-style:dashed;color:#b2c0d4"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;border:1.5px solid #c9b3ff;box-sizing:border-box"></span>Approver · hidden</button>
+      <button style="background:transparent;border-color:transparent;color:#b2c0d4">+ Pane</button>
+    </nav>
+    <span role="status" style="flex:1;min-width:120px;font-size:12px;color:#b8cde9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px">Copied for agent · 2 findings marked sent</span>
+    <div role="group" aria-label="Layout" style="display:flex;border:1px solid #526079;border-radius:6px;overflow:hidden"><button style="border:0;border-radius:0;background:#235dc6">Columns</button><button style="border:0;border-radius:0;background:transparent;border-left:1px solid #526079">Grid</button><button style="border:0;border-radius:0;background:transparent;border-left:1px solid #526079">Focus</button></div>
+    <button title="Cmd/Ctrl+Shift+B">Toolbars</button>
+    <button title="Cmd/Ctrl+Shift+F" style="background:#1b2c40;border-color:#5689eb">Findings <span style="background:#344966;border-radius:9px;padding:1px 6px;font-size:11px">3</span></button>
+    <button aria-label="More: sensitive paths, zen mode" style="padding:0 7px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+  </header>
+  <main style="flex:1;display:flex;flex-wrap:wrap;gap:6px;padding:6px;min-height:0">
+    
+    <section style="flex:1 1 420px;min-width:0;min-height:480px;display:flex;flex-direction:column;background:#1b2533;border:1px solid #3b4a60;border-radius:8px;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:5px;padding:4px 6px;height:36px;box-sizing:border-box">
+        <span aria-hidden="true" style="flex:none;width:9px;height:9px;border-radius:50%;margin-left:3px;background:#82bdff"></span>
+        <strong style="font-size:13px">Admin</strong>
+        
+        <span title="Pane context" style="font-size:11px;color:#b2c0d4;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:2px">Operator · MFA off</span>
+        
+        <button aria-label="Back" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg></button>
+        
+        <button aria-label="Forward" style="padding:0 6px;background:transparent;border-color:transparent;color:#8493a8"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"></path></svg></button>
+        
+        <button aria-label="Reload" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 3v2.5h-2.5"></path></svg></button>
+        <input aria-label="Page URL" value="app.example.test/ops/users" style="flex:1;min-width:60px;height:26px;box-sizing:border-box;background:#101925;color:#e8edf4;border:1px solid #47566d;border-radius:6px;padding:0 9px;font-size:12px">
+        <button aria-label="Viewport width">Fill <svg aria-hidden="true" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3.5l3 3 3-3"></path></svg></button>
+        <button style="background:#235dc6;border-color:#5689eb">Pick</button>
+        <button aria-label="Pane menu: edit, context, hide, remove" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;background:#ffffff;color:#1c2430;padding:22px 26px;display:flex;flex-direction:column;gap:12px;border-top:2px solid #82bdff">
+        <div style="font-size:22px;font-weight:700;letter-spacing:-.3px">Users</div>
+        
+        
+          <div style="font-size:13px;color:#566376">Verify identity out of band before inviting access.</div>
+          
+          <div style="position:relative"><span style="display:inline-block;border:1px solid #c5ccd6;border-radius:7px;padding:7px 13px;font-size:13px;font-weight:600;outline:none;outline-offset:3px">Invite operator</span>
+            
+          </div>
+          
+          <div style="border:1px solid #dfe3e9;border-radius:8px;overflow:hidden;font-size:13px">
+            <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#f5f6f8;color:#566376"><span>User</span><span>Kind / status</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Reviewer · reviewer@team.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Member · member@vendor.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Guest · guest@demo.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Admin · admin@org.example.test</span><span style="white-space:nowrap">operator · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Invitee · invitee@org.example.test</span><span style="white-space:nowrap">operator · invited</span></div>
+            
+          </div>
+        
+      </div>
+    </section>
+    
+    <section style="flex:1 1 420px;min-width:0;min-height:480px;display:flex;flex-direction:column;background:#1b2533;border:1px solid #3b4a60;border-radius:8px;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:5px;padding:4px 6px;height:36px;box-sizing:border-box">
+        <span aria-hidden="true" style="flex:none;width:9px;height:9px;border-radius:50%;margin-left:3px;background:#ffb37a"></span>
+        <strong style="font-size:13px">Vendor</strong>
+        
+        <span title="Pane context" style="font-size:11px;color:#b2c0d4;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:2px">Vendor · Example Org</span>
+        
+        <button aria-label="Back" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"></path></svg></button>
+        
+        <button aria-label="Forward" style="padding:0 6px;background:transparent;border-color:transparent;color:#8493a8"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"></path></svg></button>
+        
+        <button aria-label="Reload" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 3v2.5h-2.5"></path></svg></button>
+        <input aria-label="Page URL" value="app.example.test/ops/users" style="flex:1;min-width:60px;height:26px;box-sizing:border-box;background:#101925;color:#e8edf4;border:1px solid #47566d;border-radius:6px;padding:0 9px;font-size:12px">
+        <button aria-label="Viewport width">Fill <svg aria-hidden="true" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3.5l3 3 3-3"></path></svg></button>
+        <button style="background:#235dc6;border-color:#5689eb">Pick</button>
+        <button aria-label="Pane menu: edit, context, hide, remove" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;background:#ffffff;color:#1c2430;padding:22px 26px;display:flex;flex-direction:column;gap:12px;border-top:2px solid #ffb37a">
+        <div style="font-size:22px;font-weight:700;letter-spacing:-.3px">Users</div>
+        
+          <div style="border:1px solid #e3b7ae;background:#fdf1ee;color:#7a2413;border-radius:8px;padding:16px;font-size:14px;line-height:1.5"><strong>403 · No access</strong><br>Your role cannot view operator users.</div>
+        
+        
+      </div>
+    </section>
+    
+    <aside aria-label="Findings" style="flex:0 1 300px;min-width:240px;display:flex;flex-direction:column;background:#141d29;border:1px solid #334156;border-radius:8px;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 10px">
+        <strong style="font-size:14px">Findings</strong>
+        <span style="font-size:11px;background:#344966;border-radius:9px;padding:2px 7px">3 unsent</span>
+        <span style="flex:1"></span>
+        <button>+ Note</button>
+        <button aria-label="Collapse findings" style="padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"></path></svg></button>
+      </div>
+      <div style="display:flex;gap:6px;padding:0 10px 8px">
+        <button style="flex:1;justify-content:center;height:30px;background:#235dc6;border-color:#5689eb;font-weight:600">Copy for agent (2)</button>
+        <button style="height:30px">Export</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;padding:0 10px 8px;border-bottom:1px solid #334156">
+        <input type="search" aria-label="Search findings" placeholder="Search notes, URL, selector" style="height:28px;box-sizing:border-box;background:#101925;color:#e8edf4;border:1px solid #47566d;border-radius:6px;padding:0 9px;font-size:12px">
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          <button style="height:22px;font-size:11px;background:#1b2c40;border-color:#5689eb">Unsent</button>
+          <button style="height:22px;font-size:11px;background:transparent">All panes</button>
+          <button style="height:22px;font-size:11px;background:transparent">All kinds</button>
+          <button style="height:22px;font-size:11px;background:transparent">Active</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:#b2c0d4"><span>2 selected</span><button style="height:auto;padding:0;background:transparent;border:0;color:#82bdff;font-size:11px">Select shown</button><button style="height:auto;padding:0;background:transparent;border:0;color:#82bdff;font-size:11px">Clear</button><span style="flex:1"></span><button style="height:auto;padding:0;background:transparent;border:0;color:#82bdff;font-size:11px">Archive</button></div>
+      </div>
+      <div style="flex:1;min-height:0;overflow:auto">
+        
+          <article style="display:flex;gap:8px;padding:10px;border-bottom:1px solid #263243;background:#1b2c40">
+            <input type="checkbox" aria-label="Select finding" checked style="margin:2px 0 0;width:15px;height:15px;flex:none">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#ffb37a"></span><strong>Vendor</strong><span style="color:#b2c0d4">div</span><span style="flex:1"></span><span style="font-size:11px;color:#b2c0d4">Not sent</span></div>
+              <div style="font-size:13px;line-height:1.4">403 page has no link back to the vendor dashboard.</div>
+              <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb4d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">/ops/users · main > div.alert</div>
+            </div>
+            
+              <button aria-label="View screenshot" style="flex:none;width:58px;height:42px;padding:0;background:#ffffff;border-color:#47566d;position:relative"><span aria-hidden="true" style="position:absolute;left:8px;top:14px;width:26px;height:10px;border:2px solid #ff7a45;border-radius:2px"></span></button>
+            
+          </article>
+        
+          <article style="display:flex;gap:8px;padding:10px;border-bottom:1px solid #263243;background:#1b2c40">
+            <input type="checkbox" aria-label="Select finding" checked style="margin:2px 0 0;width:15px;height:15px;flex:none">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#82bdff"></span><strong>Admin</strong><span style="color:#b2c0d4">button</span><span style="flex:1"></span><span style="font-size:11px;color:#b2c0d4">Not sent</span></div>
+              <div style="font-size:13px;line-height:1.4">Invite operator should be the primary button here.</div>
+              <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb4d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">/ops/users · button.invite</div>
+            </div>
+            
+              <button aria-label="View screenshot" style="flex:none;width:58px;height:42px;padding:0;background:#ffffff;border-color:#47566d;position:relative"><span aria-hidden="true" style="position:absolute;left:8px;top:14px;width:26px;height:10px;border:2px solid #ff7a45;border-radius:2px"></span></button>
+            
+          </article>
+        
+          <article style="display:flex;gap:8px;padding:10px;border-bottom:1px solid #263243;background:transparent">
+            <input type="checkbox" aria-label="Select finding" style="margin:2px 0 0;width:15px;height:15px;flex:none">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#8493a8"></span><strong>General</strong><span style="color:#b2c0d4">note</span><span style="flex:1"></span><span style="font-size:11px;color:#b2c0d4">Not sent</span></div>
+              <div style="font-size:13px;line-height:1.4">Vendor and Admin sidebars order Requests and Approvals differently.</div>
+              <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb4d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">No page or element</div>
+            </div>
+            
+          </article>
+        
+          <article style="display:flex;gap:8px;padding:10px;border-bottom:1px solid #263243;background:transparent">
+            <input type="checkbox" aria-label="Select finding" style="margin:2px 0 0;width:15px;height:15px;flex:none">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#82bdff"></span><strong>Admin</strong><span style="color:#b2c0d4">td</span><span style="flex:1"></span><span style="font-size:11px;color:#b2c0d4">Sent 09:05</span></div>
+              <div style="font-size:13px;line-height:1.4">Kind / status column wraps at tablet width.</div>
+              <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb4d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">/ops/users · table td:nth-child(2)</div>
+            </div>
+            
+              <button aria-label="View screenshot" style="flex:none;width:58px;height:42px;padding:0;background:#ffffff;border-color:#47566d;position:relative"><span aria-hidden="true" style="position:absolute;left:8px;top:14px;width:26px;height:10px;border:2px solid #ff7a45;border-radius:2px"></span></button>
+            
+          </article>
+        
+          <article style="display:flex;gap:8px;padding:10px;border-bottom:1px solid #263243;background:transparent">
+            <input type="checkbox" aria-label="Select finding" style="margin:2px 0 0;width:15px;height:15px;flex:none">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px"><span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#82bdff"></span><strong>Admin</strong><span style="color:#b2c0d4">input</span><span style="flex:1"></span><span style="font-size:11px;color:#b2c0d4">Sent 09:05</span></div>
+              <div style="font-size:13px;line-height:1.4">Search needs a visible label for screen readers.</div>
+              <div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb4d1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">/ops/users · input[type=search]</div>
+            </div>
+            
+              <button aria-label="View screenshot" style="flex:none;width:58px;height:42px;padding:0;background:#ffffff;border-color:#47566d;position:relative"><span aria-hidden="true" style="position:absolute;left:8px;top:14px;width:26px;height:10px;border:2px solid #ff7a45;border-radius:2px"></span></button>
+            
+          </article>
+        
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid #334156;font-size:11px;color:#b2c0d4"><span style="flex:1;font-family:ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Last export …/exports/2026-12-04T01-05-13</span><button style="height:auto;padding:0;background:transparent;border:0;color:#82bdff;font-size:11px">Copy path</button></div>
+    </aside>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*; img-src 'self' review-capture:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>%APP_NAME%</title>
+</head>
+<body aria-busy="true">
+  <header id="app-header" class="app-header">
+    <h1>%APP_NAME%</h1>
+    <nav id="pane-chips" aria-label="Panes"></nav>
+    <button id="add-pane">+ Pane</button>
+    <span id="status" role="status" aria-live="polite">Loading…</span>
+    <nav id="chrome-controls" aria-label="View controls">
+      <button id="toggle-toolbars" title="Cmd/Ctrl+Shift+B" aria-label="Hide pane toolbars">Toolbars</button>
+      <button id="toggle-findings" title="Cmd/Ctrl+Shift+F" aria-label="Hide findings">Findings <span id="findings-toggle-count" class="count">0</span></button>
+      <button id="app-more" aria-label="More app options" aria-expanded="false" popovertarget="app-menu">⋯</button>
+    </nav>
+    <div id="app-menu" class="popup-menu" popover>
+      <button id="sensitive">Sensitive paths</button>
+      <button id="toggle-topbar" title="Cmd/Ctrl+Shift+T">Hide top bar</button>
+    </div>
+  </header>
+  <button id="restore-topbar" aria-label="Show top bar" title="Show top bar · Cmd/Ctrl+Shift+T" hidden>Show top bar</button>
+  <main>
+    <section id="workspace" aria-label="Review panes"><div id="empty"><h2>Compare your roles side by side</h2><p>Add a pane for each role, then sign in directly on the page.<br>Sessions stay separate and survive restarting the app.</p><button id="first-pane" class="primary">Add your first pane</button></div></section>
+    <aside id="findings-sidebar" aria-label="Findings queue">
+      <div class="queue-heading"><h2>Findings <span id="count" class="count" title="Active, not sent yet">0</span></h2><button id="general-note" aria-label="Add general note">+ Note</button><button id="collapse-findings" aria-label="Collapse findings" title="Collapse findings">›</button></div>
+      <div class="send-actions"><button id="copy-agent" class="primary" disabled>Copy for agent (0)</button><button id="export" disabled>Export</button></div>
+      <div class="filters">
+        <input id="filter-search" type="search" aria-label="Search findings" placeholder="Search notes, URL, selector">
+        <div class="filter-chips">
+          <select id="filter-archive" aria-label="Archive"><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select>
+          <select id="filter-status" aria-label="Status"><option value="all">All statuses</option><option value="unsent">Unsent</option><option value="sent">Sent</option></select>
+          <select id="filter-pane" aria-label="Pane / role"><option value="">All panes</option></select>
+          <select id="filter-kind" aria-label="Kind"><option value="all">All kinds</option><option value="element">Element</option><option value="general">General note</option></select>
+        </div>
+      </div>
+      <div class="selection-actions"><span id="selection-count" class="hint"></span><button id="select-shown">Select shown</button><button id="clear-selection">Clear</button><button id="archive-selection" disabled>Archive</button><button id="archive-all-sent" disabled>Archive sent</button></div>
+      <div id="queue"></div>
+      <section id="export-result" hidden><output id="export-path" aria-label="Last export"></output><button id="copy-path">Copy path</button></section>
+    </aside>
+    <aside id="findings-collapsed" aria-label="Findings, collapsed" hidden>
+      <button id="expand-findings" aria-label="Expand findings" title="Expand findings">‹</button>
+      <span id="count-collapsed" class="count" title="Active, not sent yet">0</span>
+      <button id="general-note-collapsed" aria-label="Add general note" title="Add general note">+</button>
+      <button id="copy-agent-collapsed" class="primary" aria-label="Copy for agent (0)" disabled>⧉</button>
+    </aside>
+  </main>
+  <dialog id="pane-dialog" aria-labelledby="pane-heading"><form id="pane-form">
+    <h2 id="pane-heading">Add pane</h2>
+    <label>Role label<input id="pane-label" required maxlength="120" placeholder="e.g. Admin"></label>
+    <label>Start URL<input id="pane-url" type="url" required placeholder="https://your-app.example/"></label>
+    <p class="hint">Use HTTP or HTTPS. Sign in inside the pane; never enter credentials in a URL.</p>
+    <label>Pane context<textarea id="pane-context" rows="4" maxlength="20000" aria-describedby="pane-context-hint" placeholder="Role, organization, account used, relevant settings…"></textarea></label>
+    <p id="pane-context-hint" class="hint">Include useful review context, but no passwords or secrets.</p>
+    <label>Role colour<select id="pane-colour"></select></label>
+    <div class="actions"><button type="button" data-close="pane-dialog">Cancel</button><button type="submit" class="primary">Save pane</button></div>
+  </form></dialog>
+  <dialog id="note-dialog" aria-labelledby="note-heading"><form id="note-form">
+    <h2 id="note-heading">Finding note</h2><p id="note-context" class="hint"></p>
+    <label>What should change?<textarea id="note-text" rows="6" maxlength="20000" placeholder="Describe the expected behavior and what you observed."></textarea></label>
+    <p id="note-hint" class="hint">Closing keeps the finding in the queue.</p>
+    <div class="actions"><button type="button" data-close="note-dialog">Close</button><button type="submit" class="primary">Save note</button></div>
+  </form></dialog>
+  <dialog id="general-dialog" aria-labelledby="general-heading"><form id="general-form">
+    <h2 id="general-heading">General note</h2>
+    <label>Pane / role (optional)<select id="general-pane"><option value="">No pane</option></select></label>
+    <label>What should change?<textarea id="general-text" rows="6" maxlength="20000" required></textarea></label>
+    <p class="hint">General notes have no URL, selector or screenshot.</p>
+    <div class="actions"><button type="button" data-close="general-dialog">Cancel</button><button type="submit" class="primary">Save general note</button></div>
+  </form></dialog>
+  <dialog id="screenshot-dialog" aria-labelledby="screenshot-heading">
+    <div class="queue-heading"><h2 id="screenshot-heading">Captured screenshot</h2><button type="button" data-close="screenshot-dialog">Close screenshot</button></div>
+    <img id="screenshot-full" alt="Full-size captured pane with the selected element outlined">
+  </dialog>
+  <dialog id="sensitive-dialog" aria-labelledby="sensitive-heading"><form id="sensitive-form">
+    <h2 id="sensitive-heading">Sensitive paths</h2><label>Skip screenshots on these paths, one per line<textarea id="sensitive-paths" rows="12" spellcheck="false"></textarea></label>
+    <p class="hint">Case-insensitive whole path segments, anywhere in a URL path, including descendants. For example /login also matches /auth/login. Query strings are ignored. Changes affect future captures only.</p>
+    <div class="actions"><button type="button" data-close="sensitive-dialog">Cancel</button><button type="submit" class="primary">Save paths</button></div>
+  </form></dialog>
+  <script type="module" src="/src/index.ts"></script>
+</body>
+</html>

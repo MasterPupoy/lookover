@@ -1,0 +1,38 @@
+appId: com.odjhey.lookover
+artifactName: '${name}-${version}-${os}-${arch}.${ext}'
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - '!out/**/*.map'
+asar: true
+npmRebuild: false
+publish: null
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false
+  target: [dmg, zip]
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  artifactName: '${name}-${version}-windows-${arch}-setup.${ext}'
+portable:
+  artifactName: '${name}-${version}-windows-${arch}-portable.${ext}'
+linux:
+  icon: build/icon.png
+  category: Development
+  maintainer: Odelon Jhey Pacalso
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]

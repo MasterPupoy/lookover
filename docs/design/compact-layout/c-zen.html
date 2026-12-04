@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review app mockup · C · Zen: all chrome hidden</title>
+<!-- Static design mockup for the compact-layout slice. Reference only: copy sizes, spacing and colours, not the markup. Page content inside the panes is a stand-in. -->
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+button{font:inherit;font-size:12px;color:#edf2f9;background:#283547;border:1px solid #526079;border-radius:6px;height:26px;padding:0 9px;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button:hover{background:#374b65}
+input{font:inherit}
+a{color:#82bdff}a:hover{color:#b5d8ff}
+</style>
+</head>
+<body>
+<div style="min-height:100vh;display:flex;flex-direction:column;background:#101720;color:#e8edf4;font-size:13px">
+  <main style="flex:1;display:flex;flex-wrap:wrap;min-height:0;position:relative">
+    
+    <section style="flex:1 1 420px;min-width:0;min-height:480px;display:flex;flex-direction:column;position:relative;border-left:1px solid #3b4a60">
+      <div style="position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px;background:#1b2533;color:#e8edf4;border:1px solid #526079;border-radius:16px;padding:3px 4px 3px 10px;font-size:12px;box-shadow:0 4px 14px rgba(8,14,22,.3)">
+        <span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#82bdff"></span><strong>Admin</strong>
+        <button style="height:22px;border-radius:11px;background:#235dc6;border-color:#5689eb">Pick</button>
+        <button aria-label="Pane menu: URL, width, edit, hide" style="height:22px;border-radius:11px;padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;background:#ffffff;color:#1c2430;padding:22px 26px;display:flex;flex-direction:column;gap:12px;border-top:3px solid #82bdff">
+        <div style="font-size:22px;font-weight:700;letter-spacing:-.3px">Users</div>
+        
+        
+          <div style="font-size:13px;color:#566376">Verify identity out of band before inviting access.</div>
+          
+          <div style="position:relative"><span style="display:inline-block;border:1px solid #c5ccd6;border-radius:7px;padding:7px 13px;font-size:13px;font-weight:600;outline:none;outline-offset:3px">Invite operator</span>
+            
+          </div>
+          
+          <div style="border:1px solid #dfe3e9;border-radius:8px;overflow:hidden;font-size:13px">
+            <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#f5f6f8;color:#566376"><span>User</span><span>Kind / status</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Reviewer · reviewer@team.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Member · member@vendor.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Guest · guest@demo.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Admin · admin@org.example.test</span><span style="white-space:nowrap">operator · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Invitee · invitee@org.example.test</span><span style="white-space:nowrap">operator · invited</span></div>
+            
+          </div>
+        
+      </div>
+    </section>
+    
+    <section style="flex:1 1 420px;min-width:0;min-height:480px;display:flex;flex-direction:column;position:relative;border-left:1px solid #3b4a60">
+      <div style="position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px;background:#1b2533;color:#e8edf4;border:1px solid #526079;border-radius:16px;padding:3px 4px 3px 10px;font-size:12px;box-shadow:0 4px 14px rgba(8,14,22,.3)">
+        <span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#ffb37a"></span><strong>Vendor</strong>
+        <button style="height:22px;border-radius:11px;background:#235dc6;border-color:#5689eb">Pick</button>
+        <button aria-label="Pane menu: URL, width, edit, hide" style="height:22px;border-radius:11px;padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;background:#ffffff;color:#1c2430;padding:22px 26px;display:flex;flex-direction:column;gap:12px;border-top:3px solid #ffb37a">
+        <div style="font-size:22px;font-weight:700;letter-spacing:-.3px">Users</div>
+        
+          <div style="border:1px solid #e3b7ae;background:#fdf1ee;color:#7a2413;border-radius:8px;padding:16px;font-size:14px;line-height:1.5"><strong>403 · No access</strong><br>Your role cannot view operator users.</div>
+        
+        
+      </div>
+    </section>
+    
+    <section style="flex:1 1 420px;min-width:0;min-height:480px;display:flex;flex-direction:column;position:relative;border-left:1px solid #3b4a60">
+      <div style="position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px;background:#1b2533;color:#e8edf4;border:1px solid #526079;border-radius:16px;padding:3px 4px 3px 10px;font-size:12px;box-shadow:0 4px 14px rgba(8,14,22,.3)">
+        <span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#c9b3ff"></span><strong>Approver</strong>
+        <button style="height:22px;border-radius:11px;background:#235dc6;border-color:#5689eb">Pick</button>
+        <button aria-label="Pane menu: URL, width, edit, hide" style="height:22px;border-radius:11px;padding:0 6px;background:transparent;border-color:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"></circle><circle cx="8" cy="8" r="1.4"></circle><circle cx="13" cy="8" r="1.4"></circle></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;background:#ffffff;color:#1c2430;padding:22px 26px;display:flex;flex-direction:column;gap:12px;border-top:3px solid #c9b3ff">
+        <div style="font-size:22px;font-weight:700;letter-spacing:-.3px">Users</div>
+        
+        
+          <div style="font-size:13px;color:#566376">Verify identity out of band before inviting access.</div>
+          
+          <div style="border:1px solid #dfe3e9;border-radius:8px;overflow:hidden;font-size:13px">
+            <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#f5f6f8;color:#566376"><span>User</span><span>Kind / status</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Reviewer · reviewer@team.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Member · member@vendor.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Guest · guest@demo.example.test</span><span style="white-space:nowrap">vendor · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Admin · admin@org.example.test</span><span style="white-space:nowrap">operator · active</span></div>
+            
+              <div style="display:flex;justify-content:space-between;gap:12px;padding:11px 12px;border-top:1px solid #e7eaee"><span style="color:#2b3fc2;text-decoration:underline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Example Invitee · invitee@org.example.test</span><span style="white-space:nowrap">operator · invited</span></div>
+            
+          </div>
+        
+      </div>
+    </section>
+    
+    <div style="position:absolute;right:12px;bottom:12px;display:flex;gap:6px;background:#1b2533;border:1px solid #526079;border-radius:10px;padding:5px;box-shadow:0 6px 20px rgba(8,14,22,.35)">
+      <button>Findings <span style="background:#344966;border-radius:9px;padding:1px 6px;font-size:11px">4</span></button>
+      <button>+ Note</button>
+      <button style="background:#235dc6;border-color:#5689eb;font-weight:600">Copy for agent</button>
+    </div>
+    <div style="position:absolute;left:12px;bottom:12px;background:#1b2533;color:#b8cde9;border:1px solid #526079;border-radius:10px;padding:6px 10px;font-size:11px">Zen · Esc brings the bars back</div>
+  </main>
+</div>
+</body>
+</html>
