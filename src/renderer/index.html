@@ -58,6 +58,15 @@
     <label>Role colour<select id="pane-colour"></select></label>
     <div class="actions"><button type="button" data-close="pane-dialog">Cancel</button><button type="submit" class="primary">Save pane</button></div>
   </form></dialog>
+  <section id="inline-note" class="inline-note" popover="manual" role="dialog" aria-labelledby="inline-note-heading" aria-describedby="inline-note-hint">
+    <form id="inline-note-form">
+      <h2 id="inline-note-heading">Finding note</h2>
+      <label>What should change?<textarea id="inline-note-text" rows="4" maxlength="20000" placeholder="Describe the expected change."></textarea></label>
+      <p id="inline-note-hint" class="hint">Capture saved. Cmd/Ctrl+Enter saves; Escape keeps it without a note.</p>
+      <p id="inline-note-error" role="alert"></p>
+      <div class="actions"><button id="inline-note-keep" type="button">Keep without note</button><button type="submit" class="primary">Save note</button></div>
+    </form>
+  </section>
   <dialog id="note-dialog" aria-labelledby="note-heading"><form id="note-form">
     <h2 id="note-heading">Finding note</h2><p id="note-context" class="hint"></p>
     <label>What should change?<textarea id="note-text" rows="6" maxlength="20000" placeholder="Describe the expected behavior and what you observed."></textarea></label>

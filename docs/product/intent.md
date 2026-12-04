@@ -94,9 +94,9 @@ Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-pic
 
 Role colour is the one new piece of state Part 1 needs: each pane gets a colour from a fixed palette, assigned at creation as the next unused one (existing panes migrate in order), changeable in Edit; panes opened from links take their source pane's colour.
 
-**Part 2, next (not implemented; one behaviour per commit):**
+**Part 2, in progress (one behaviour per commit):**
 
-6. **Inline note:** after picking, the note box appears next to the picked element (in the shell, overlaid on the pane; nothing injected into the guest) instead of the modal. Cmd/Ctrl+Enter saves; "Keep without note" closes it.
+6. **Inline note (done):** after picking, the note box appears next to the picked element (in the shell, overlaid on the pane; nothing injected into the guest) instead of the modal. Cmd/Ctrl+Enter saves; "Keep without note" or Escape closes it and keeps the finding. The box flips/clamps within the pane, including at 390px.
 7. **Zen mode:** hides the app bar, pane toolbars and rail so panes run edge to edge. Each pane keeps a small floating pill (role, Pick, menu) and the findings actions float in a corner. Esc restores the bars when focus is in the shell; inside a page, Esc stays with the page, and Cmd/Ctrl+Shift+Enter toggles zen from anywhere. Persisted with the other chrome state.
 8. **Layout switch** in the app bar: Columns (current), Grid (2×2 for 3–4 panes), Focus (one large pane, the others small). Layouts are CSS only: live webviews are never moved in the DOM or re-created.
 

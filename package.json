@@ -13,7 +13,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
-    "test": "bun test tests/unit.test.ts",
+    "test": "bun test tests",
     "e2e": "bun tests/e2e.ts",
     "dist": "bun run build && electron-builder --config electron-builder.yml --publish never"
   },

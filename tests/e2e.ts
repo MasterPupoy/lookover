@@ -20,6 +20,7 @@ const server = createServer((request, response) => {
   response.end(`<!doctype html><html><head><title>Role fixture</title></head><body>
     <h1 id="role">${role}</h1>
     ${url.pathname === '/login' ? '<h2 id="login-title" aria-label="SYNTHETIC-ATTRIBUTE-SECRET">Login screen <code>SYNTHETIC-RECOVERY-CODE</code></h2>' : '<button id="action" style="margin:30px;padding:20px">Review action</button>'}
+    <button id="edge-action" style="position:fixed;right:2px;bottom:2px">Edge action</button>
     <a id="new-pane" href="/linked" target="_blank">Open linked page</a>
     <output id="clicks">0</output>
     <script>window.clicks=0;document.querySelector('#action')?.addEventListener('click',()=>{document.querySelector('#clicks').textContent=String(++window.clicks)})</script>
@@ -95,10 +96,10 @@ async function pickElement(index: number, selector: string): Promise<void> {
 }
 async function annotate(index: number, selector: string, note: string): Promise<void> {
   await pickElement(index, selector)
-  await page.locator('#note-dialog').waitFor({ state: 'visible' })
-  await page.locator('#note-text').fill(note)
-  await page.getByRole('button', { name: 'Save note', exact: true }).click()
-  await page.locator('#note-dialog').waitFor({ state: 'hidden' })
+  await page.locator('#inline-note').waitFor({ state: 'visible' })
+  await page.locator('#inline-note-text').fill(note)
+  await page.locator('#inline-note-form').getByRole('button', { name: 'Save note', exact: true }).click()
+  await page.locator('#inline-note').waitFor({ state: 'hidden' })
 }
 
 async function paneMenu(index: number, action: 'Edit' | 'Hide' | 'Remove'): Promise<void> {
@@ -245,7 +246,7 @@ try {
   await clickElement(0, '#action')
   assert.equal(await guestValue(ids[0], 'window.clicks'), 1)
   assert.equal(await page.locator('#count').textContent(), '2')
-  assert.equal(await page.locator('#note-dialog').isVisible(), false)
+  assert.equal(await page.locator('#inline-note').isVisible(), false)
   console.log('PASS in-page navigation clears guest pick mode as well as the shell button')
   await application!.close(); application = undefined
   await launch()
@@ -327,6 +328,11 @@ try {
   assert.equal(element.kind, 'element')
   if (element.kind !== 'element') throw new Error('Expected element finding')
   const card = page.locator('.finding').filter({ hasText: 'Fresh viewer issue' })
+  await card.getByRole('button', { name: 'Edit note', exact: true }).click()
+  await page.locator('#note-dialog').waitFor({ state: 'visible' })
+  assert.equal(await page.locator('#note-text').inputValue(), 'Fresh viewer issue')
+  await page.locator('#note-form').getByRole('button', { name: 'Save note', exact: true }).click()
+  await page.locator('#note-dialog').waitFor({ state: 'hidden' })
   const thumbnail = card.locator('img')
   await thumbnail.waitFor({ state: 'visible' })
   await page.waitForFunction(() => Array.from(document.querySelectorAll('.finding img')).some(image => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))

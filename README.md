@@ -3,7 +3,7 @@
 A small desktop workspace for reviewing live web pages with coding agents.
 
 - Compare side-by-side panes, each with its own persistent login session.
-- Click an element to annotate it with page context, a selector and an outlined screenshot.
+- Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for an agent.
 - Resize or hide panes, compare roles, and archive completed reviews without losing their captures.
 

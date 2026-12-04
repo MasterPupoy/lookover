@@ -101,6 +101,14 @@ textarea { resize: vertical; width: 100%; }
 #screenshot-dialog .queue-heading { margin-bottom: 12px; padding: 0; }
 #screenshot-dialog h2 { margin: 0; }
 #screenshot-full { display: block; max-width: 100%; height: auto; margin: auto; background: white; }
+.inline-note { position: fixed; inset: auto; margin: 0; padding: 12px; color: #e8edf4; background: #1b2533; border: 1px solid #82bdff; border-radius: 8px; box-shadow: 0 5px 18px #0006; overflow: auto; }
+.inline-note h2 { margin-bottom: 9px; font-size: 13px; }
+.inline-note label { margin-bottom: 8px; font-size: 12px; gap: 5px; }
+.inline-note textarea { resize: vertical; min-height: 60px; padding: 6px; }
+.inline-note .hint { margin: 6px 0; }
+.inline-note .actions { margin-top: 8px; gap: 6px; }
+.inline-note .actions button { padding: 3px 6px; font-size: 11px; }
+#inline-note-error { font-size: 12px; color: #ffbcac; margin: 0; }
 @container (max-width: 520px) {
   .pane-context, .pane-forward { display: none; }
   .menu-forward { display: block; }
