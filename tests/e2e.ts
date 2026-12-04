@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Finding } from '../src/shared/model'
 import { tileIds } from '../src/shared/tiling'
+import { assertGuestIsolation, assertLocalRequests, listenForGuestPreferences, proofFixture, withSelfSignedFixture } from './e2e-boundaries'
+import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const server = createServer((request, response) => {
@@ -27,6 +30,7 @@ const server = createServer((request, response) => {
     <a id="new-pane" href="/linked" target="_blank">Open linked page</a>
     <output id="clicks">0</output>
     <script>window.clicks=0;document.querySelector('#action')?.addEventListener('click',()=>{document.querySelector('#clicks').textContent=String(++window.clicks)})</script>
+    ${url.pathname.startsWith('/proof') ? proofFixture : ''}
     <div style="height:1800px" aria-hidden="true"></div>
     </body></html>`)
 })
@@ -39,10 +43,14 @@ assert(address && typeof address !== 'string')
 const base = `http://app.example.test:${address.port}`
 let application: ElectronApplication | undefined
 let page!: Page
-async function launch(): Promise<void> {
+async function launch(data = userData, networkLog?: string): Promise<void> {
   application = await _electron.launch({
-    args: [resolve('out/main/index.js'), '--host-resolver-rules=MAP app.example.test 127.0.0.1', '--no-proxy-server'],
-    env: { ...process.env, REVIEW_USER_DATA: userData, ELECTRON_RENDERER_URL: '' },
+    args: [resolve('out/main/index.js'), '--host-resolver-rules=MAP app.example.test 127.0.0.1', '--no-proxy-server',
+      ...(networkLog ? [`--log-net-log=${networkLog}`] : [])],
+    // The Playwright Electron loader disables Chromium background networking.
+    // Use the stock binary directly for the launch whose requests we audit.
+    ...(networkLog ? { executablePath: createRequire(import.meta.url)('electron') as string } : {}),
+    env: { ...process.env, REVIEW_USER_DATA: data, ELECTRON_RENDERER_URL: '' },
     timeout: 20000
   })
   page = await application.firstWindow()
@@ -60,14 +68,15 @@ async function launch(): Promise<void> {
     throw new Error(`Shell initialization failed: ${await page.locator('#status').textContent()}`, { cause: error })
   }
 }
-async function addPane(label: string, role: string): Promise<void> {
+async function addPaneAt(label: string, url: string): Promise<void> {
   const count = await page.locator('webview').count()
   await page.locator('#add-pane').click()
   await page.locator('#pane-label').fill(label)
-  await page.locator('#pane-url').fill(`${base}/login?as=${role}`)
+  await page.locator('#pane-url').fill(url)
   await page.getByRole('button', { name: 'Save pane', exact: true }).click()
   await page.waitForFunction(expected => document.querySelectorAll('webview').length === expected, count + 1)
 }
+const addPane = (label: string, role: string) => addPaneAt(label, `${base}/login?as=${role}`)
 async function guestIds(): Promise<number[]> {
   return page.locator('webview').evaluateAll(elements => elements.map(element => (element as Electron.WebviewTag).getWebContentsId()))
 }
@@ -82,17 +91,20 @@ async function waitRole(id: number, role: string): Promise<void> {
   }
   throw new Error(`Guest did not display ${role}`)
 }
-async function clickElement(index: number, selector: string): Promise<void> {
+async function pointAtElement(index: number, selector: string, button?: 'left' | 'right'): Promise<void> {
   const id = (await guestIds())[index]
   const point = await guestValue(id, `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)} })()`)
   assert(point && typeof point === 'object' && 'x' in point && 'y' in point)
   await application!.evaluate(({ webContents }, data) => {
     const guest = webContents.fromId(data.id)!
     guest.sendInputEvent({ type: 'mouseMove', x: data.x, y: data.y })
-    guest.sendInputEvent({ type: 'mouseDown', x: data.x, y: data.y, button: 'left', clickCount: 1 })
-    guest.sendInputEvent({ type: 'mouseUp', x: data.x, y: data.y, button: 'left', clickCount: 1 })
-  }, { id, x: Number(point.x), y: Number(point.y) })
+    if (data.button) {
+      guest.sendInputEvent({ type: 'mouseDown', x: data.x, y: data.y, button: data.button, clickCount: 1 })
+      guest.sendInputEvent({ type: 'mouseUp', x: data.x, y: data.y, button: data.button, clickCount: 1 })
+    }
+  }, { id, x: Number(point.x), y: Number(point.y), button })
 }
+const clickElement = (index: number, selector: string) => pointAtElement(index, selector, 'left')
 async function pickElement(index: number, selector: string): Promise<void> {
   await page.locator('.pane').nth(index).getByRole('button', { name: 'Pick element', exact: true }).click()
   await clickElement(index, selector)
@@ -218,11 +230,48 @@ async function exerciseShortcuts(id: number, focus: 'shell' | 'guest'): Promise<
 }
 
 try {
+  const proofData = join(userData, 'proofs')
+  const networkLog = join(userData, 'requests.json')
+  const proofOrigin = `http://127.0.0.1:${address.port}`
+  await launch(proofData, networkLog)
+  await listenForGuestPreferences(application!)
+  await addPaneAt('Boundary fixture', `${proofOrigin}/proof`)
+  const [proofGuest] = await guestIds()
+  await waitRole(proofGuest, 'anonymous')
+  await assertGuestIsolation(application!, page, await guestValue(proofGuest, 'window.fixtureReady'))
+  await proveReview({
+    app: application!, page, origin: proofOrigin, data: proofData,
+    guest: script => guestValue(proofGuest, script),
+    pointer: (selector, button) => pointAtElement(0, selector, button),
+    annotate: (selector, note) => annotate(0, selector, note),
+    menu: action => paneMenu(0, action)
+  })
+  await application!.close(); application = undefined
+  await assertLocalRequests(networkLog, proofOrigin, proofData)
+  await launch(proofData)
+  await assertReviewRelaunch(page, proofOrigin)
+  await withSelfSignedFixture(proofData, async url => {
+    const input = page.getByRole('textbox', { name: 'Page URL' })
+    await input.fill(url)
+    await input.press('Enter')
+    await page.waitForFunction(() => document.getElementById('status')?.textContent?.includes('ERR_CERT_AUTHORITY_INVALID'))
+  })
+  await application!.close(); application = undefined
+
   await launch()
   await addPane('Admin', 'admin')
   await addPane('Viewer', 'viewer')
   let ids = await guestIds()
   await waitRole(ids[0], 'admin'); await waitRole(ids[1], 'viewer')
+  assert.equal(await page.evaluate(async ({ admin, viewer }) => {
+    const pane = (await window.review.load()).state.panes[0]
+    try { await window.review.associateGuest(pane.id, viewer); return false } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('Guest does not belong to this pane')) return false
+      await window.review.associateGuest(pane.id, admin)
+      return true
+    }
+  }, { admin: ids[0], viewer: ids[1] }), true)
+  console.log('PASS shell cannot associate a guest from a different pane partition')
   assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.colour), ['#82bdff', '#ffb37a'])
   const openRatio = await guestAreaRatio()
   assert(await page.locator('.selection-actions').evaluate(element => {
@@ -239,6 +288,30 @@ try {
   await page.locator('#expand-findings').click()
   await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
   console.log('PASS two isolated panes logged in as admin and viewer')
+  const pick = page.locator('.pane').first().getByRole('button', { name: 'Pick element', exact: true })
+  const cancel = page.locator('.pane').first().getByRole('button', { name: 'Cancel picking', exact: true })
+  await pick.click()
+  await cancel.waitFor()
+  await pointAtElement(0, '#action')
+  await page.waitForFunction(async () => await (document.querySelector('webview') as Electron.WebviewTag)
+    .executeJavaScript(`[...document.documentElement.children].some(node =>
+      getComputedStyle(node).borderTopColor === 'rgb(237, 75, 22)' &&
+      node.getBoundingClientRect().width === document.querySelector('#action').getBoundingClientRect().width)`))
+  console.log('PASS Pick hover outlines the element under the pointer in orange')
+  await cancel.click()
+  await pick.waitFor()
+  await clickElement(0, '#action')
+  assert.equal(await guestValue(ids[0], 'window.clicks'), 1)
+  await pick.click()
+  await cancel.waitFor()
+  await nativeKey('Escape', [], ids[0])
+  await pick.waitFor()
+  await clickElement(0, '#action')
+  assert.equal(await guestValue(ids[0], 'window.clicks'), 2)
+  assert.equal((await stateNow()).findings.length, 0)
+  assert(!await page.locator('#inline-note').isVisible())
+  await guestValue(ids[0], 'window.clicks = 0')
+  console.log('PASS Cancel and guest Escape leave Pick mode without recording a finding')
   await annotate(0, '#action', 'Admin action needs clearer copy')
   await annotate(1, '#action', 'Viewer should not have this action')
   assert.equal(await guestValue(ids[0], 'window.clicks'), 0)
@@ -258,10 +331,32 @@ try {
   await page.screenshot({ path: '/tmp/rg-slice4/rail-collapsed.png' })
   await page.locator('#expand-findings').click()
   await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
+  const removedPane = (await stateNow()).panes[2]
+  await guestValue(approverId, 'localStorage.setItem("fixture-marker", "stored-before-removal")')
+  await paneMenu(2, 'Note on this pane')
+  await page.locator('#general-text').fill('Finding retained after pane removal')
+  await page.getByRole('button', { name: 'Save general note', exact: true }).click()
+  await page.locator('#general-dialog').waitFor({ state: 'hidden' })
+  const retainedFinding = (await stateNow()).findings.at(-1)!
+  assert.equal(retainedFinding.paneId, removedPane.id)
   page.once('dialog', dialog => dialog.accept())
   await paneMenu(2, 'Remove')
   await page.waitForFunction(() => document.querySelectorAll('webview').length === 2)
   assert.deepEqual(await guestIds(), ids)
+  assert(!(await stateNow()).panes.some(pane => pane.id === removedPane.id))
+  assert.deepEqual((await stateNow()).findings.find(finding => finding.id === retainedFinding.id), retainedFinding)
+  assert.equal(await application!.evaluate(async ({ BrowserWindow }, { partition, url }) => {
+    // Reopen the actual Chromium partition, which no remaining pane uses.
+    const probe = new BrowserWindow({ show: false, webPreferences: { partition, sandbox: true } })
+    try {
+      await probe.loadURL(url)
+      return await probe.webContents.executeJavaScript('localStorage.getItem("fixture-marker")')
+    } finally { probe.destroy() }
+  }, { partition: `persist:${removedPane.session}`, url: base }), 'stored-before-removal')
+  const retainedCard = page.locator(`.finding[data-finding-id="${retainedFinding.id}"]`)
+  await retainedCard.getByRole('button', { name: 'Delete', exact: true }).click()
+  await retainedCard.waitFor({ state: 'hidden' })
+  console.log('PASS removing a pane preserves its saved finding and Chromium site data')
 
   const beforeFailure = await page.evaluate(async () => (await window.review.load()).state)
   const storedBeforeFailure = await readFile(join(userData, 'state.json'), 'utf8')
@@ -274,6 +369,7 @@ try {
       () => window.review.editFinding(before.findings[0].id, 'Injected failed note'),
       () => window.review.deleteFinding(before.findings[0].id),
       () => window.review.saveTiling(before.tiling, before.revision),
+      () => window.review.copyForAgent(),
       () => window.review.exportBatch()
     ]
     const rejected: boolean[] = []
@@ -282,9 +378,11 @@ try {
     }
     return { rejected, state: (await window.review.load()).state }
   })
-  assert.deepEqual(failedWrites.rejected, [true, true, true, true, true, true])
+  assert(failedWrites.rejected.every(Boolean) && failedWrites.rejected.length === 7)
   assert.deepEqual(failedWrites.state, beforeFailure)
   assert.equal(await readFile(join(userData, 'state.json'), 'utf8'), storedBeforeFailure)
+  assert((await application!.evaluate(({ clipboard }) => clipboard.readText())).includes('Admin action needs clearer copy'))
+  console.log('PASS failed copy state write leaves clipboard populated and findings unsent')
   await pickElement(0, '#action')
   await page.waitForFunction(() => document.getElementById('status')?.textContent?.includes('EISDIR'))
   assert.deepEqual(await page.evaluate(async () => (await window.review.load()).state), beforeFailure)
@@ -428,11 +526,18 @@ try {
   await page.locator('#filter-pane').selectOption(allPanes!)
   await page.locator('#filter-kind').selectOption('all')
   await page.locator('#filter-search').fill('')
+  assert.equal(await page.locator('#copy-agent').textContent(), 'Copy for agent (2)')
+  assert.equal(await page.locator('#export').textContent(), 'Export (2)')
+  assert.match((await page.locator('#copy-agent').getAttribute('title'))!, /all unsent active findings/)
   await page.locator('#select-shown').click()
   assert.equal(await page.locator('.finding input:checked').count(), 2)
   await page.locator('#clear-selection').click()
   assert.equal(await page.locator('.finding input:checked').count(), 0)
   await card.getByRole('checkbox').check()
+  assert.equal(await page.locator('#copy-agent').textContent(), 'Copy for agent (1)')
+  assert.equal(await page.locator('#export').textContent(), 'Export (1)')
+  assert.match((await page.locator('#copy-agent').getAttribute('title'))!, /selected findings/)
+  console.log('PASS both hand-off buttons show send counts and Copy explains default and selected scope')
   await page.locator('#copy-agent').click()
   await page.waitForFunction(id => window.review.load().then(({ state }) => !!state.findings.find(item => item.id === id)?.exportedAt), element.id)
   const clipboard = await application!.evaluate(({ clipboard }) => clipboard.readText())
@@ -499,6 +604,25 @@ try {
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes[1].colour === '#7fdcaa' && state.panes[1].context === 'Viewer role context, edited'))
   assert.equal((await guestIds())[1], viewerId)
   assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
+  const adminPane = page.locator('.pane').first()
+  const toolbarContext = adminPane.locator('.pane-context')
+  await toolbarContext.hover()
+  assert.equal(await toolbarContext.getAttribute('title'), context)
+  assert(await toolbarContext.evaluate(element =>
+    element.scrollWidth > element.clientWidth && getComputedStyle(element).textOverflow === 'ellipsis'))
+  const divider = page.locator('.pane-gap').first()
+  await divider.press('Shift+ArrowLeft')
+  await divider.press('Shift+ArrowLeft')
+  await toolbarContext.waitFor({ state: 'hidden' })
+  await adminPane.locator('.pane-menu-toggle').click()
+  const menuContext = adminPane.locator('.menu-context')
+  await menuContext.waitFor()
+  assert.equal(await menuContext.textContent(), context)
+  await adminPane.locator('.pane-menu-toggle').click()
+  await divider.press('Shift+ArrowRight')
+  await divider.press('Shift+ArrowRight')
+  await page.waitForFunction(width => document.querySelector('.pane')!.getBoundingClientRect().width === width, leftBefore + 24)
+  console.log('PASS pane context truncates in the toolbar and is complete on hover and in the narrow menu')
   await paneMenu(1, 'Park')
   await page.getByRole('button', { name: 'Restore Viewer' }).click()
   assert.equal((await guestIds())[1], viewerId)
@@ -648,8 +772,10 @@ try {
   const archivedCard = page.locator(`.finding[data-finding-id="${element.id}"]`)
   assert((await archivedCard.textContent())?.includes('Archived '))
   const originalSentAt = archived.findings.find(finding => finding.id === element.id)!.exportedAt
+  await archivedCard.getByRole('checkbox').check()
   await archivedCard.getByRole('button', { name: 'Restore', exact: true }).click()
   await archivedCard.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#selection-count').textContent(), '0 selected')
   const restoredFinding = (await page.evaluate(async () => (await window.review.load()).state)).findings.find(finding => finding.id === element.id)!
   assert.equal(restoredFinding.archivedAt, undefined)
   assert.equal(restoredFinding.exportedAt, originalSentAt)
@@ -665,6 +791,8 @@ try {
   await draftCard.getByRole('checkbox').check()
   await page.locator('#archive-selection').click()
   await draftCard.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#selection-count').textContent(), '0 selected')
+  console.log('PASS archive and restore clear the selection even when a selected card leaves the view')
   assert.equal(await page.locator('#count').textContent(), '1')
   await page.locator('#copy-agent').click()
   await page.waitForFunction(() => document.getElementById('count')?.textContent === '0')
