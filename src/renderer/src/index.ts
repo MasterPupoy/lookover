@@ -38,6 +38,8 @@ const views = new Map<string, PaneView>()
 let splitRequest: { id: string; direction: Direction } | undefined
 let workspaceMode = false
 let modeOrigin: string | null = null
+let previousPane: string | null = null
+const paneLetters = 'asdfghjklqwertui'
 let urlPane: string | null = null
 type ChoiceOption = [label: string, action: () => void, key?: string]
 let splitErrorTimer: ReturnType<typeof setTimeout>
@@ -86,6 +88,7 @@ function button(label: string, action: () => void, title?: string): HTMLButtonEl
 }
 function applyState(next: AppState): void {
   if (state && next.revision < state.revision) return
+  if (state && state.tiling.current !== next.tiling.current && state.tiling.current) previousPane = state.tiling.current
   state = next
   for (const id of selected) if (!state.findings.some(finding => finding.id === id)) selected.delete(id)
   if (inlineNote && !state.findings.some(finding => finding.id === inlineNote?.id)) closeInlineNote()
@@ -451,9 +454,17 @@ function setCurrent(id: string): void {
     ? { ...tiling, current: id, maximised: tiling.maximised ? id : null } : tiling)
 }
 
-function goTo(id: string): void {
+function goTo(id: string, replaceParked = false): void {
   changeTiles((tiling, bounds) => {
     if (!state.panes.some(pane => pane.id === id)) return tiling
+    if (replaceParked) {
+      const current = tiling.current
+      if (!tiling.maximised && current && current !== id && !projectTiles(tiling, bounds).tiles.has(id)) {
+        const swapped = swapPanes(tiling, current, id)
+        if (swapped !== tiling) return { ...swapped, current: id }
+      }
+      return goToPane(tiling, id)
+    }
     if (!tileIds(tiling.root).includes(id)) {
       const added = addTile(tiling, bounds, id)
       if (added !== tiling) return { ...added, current: id }
@@ -544,6 +555,48 @@ function openPaneChoice(kind: 'go' | 'swap', id?: string): void {
   showChoice(kind === 'go' ? 'Go to pane' : 'Swap with…', options)
 }
 
+const paneJump = $<HTMLDialogElement>('pane-jump')
+function openPaneJump(kind: 'go' | 'swap'): void {
+  if (!state.panes.length) { status('Add a pane first.'); return }
+  closeMenus()
+  const current = state.tiling.current
+  const visible = projectTiles(state.tiling, workspaceBounds()).tiles
+  const options = state.panes.flatMap((pane, index) => {
+    if (kind === 'swap' && pane.id === current) return []
+    const letter = paneLetters[index]
+    const parked = !visible.has(pane.id)
+    if (!parked) views.get(pane.id)!.element.dataset.jumpLetter = letter
+    const item = button(`${pane.label}${parked ? ' · parked' : ''}`, () => {
+      paneJump.close()
+      if (kind === 'swap' && current && !parked) changeTiles(tiling => swapPanes(tiling, current, pane.id))
+      else goTo(pane.id, true)
+    })
+    item.setAttribute('aria-label', `${pane.label}${parked ? ' · parked' : ''}`)
+    item.dataset.choiceKey = letter
+    item.classList.toggle('parked', parked)
+    item.style.setProperty('--role-colour', pane.colour)
+    const cap = document.createElement('kbd')
+    cap.textContent = letter
+    const dot = document.createElement('span')
+    dot.className = 'role-dot'
+    dot.setAttribute('aria-hidden', 'true')
+    item.prepend(cap, dot)
+    return [item]
+  })
+  if (!options.length) { status('Add another pane to swap.'); return }
+  $('pane-jump-title').textContent = kind === 'go' ? 'Go to pane · press a letter' : 'Swap panes · press a letter'
+  $('pane-jump-options').replaceChildren(...options)
+  paneJump.showModal()
+}
+paneJump.addEventListener('close', () => {
+  for (const view of views.values()) delete view.element.dataset.jumpLetter
+})
+
+function goToPrevious(): void {
+  if (previousPane && state.panes.some(pane => pane.id === previousPane)) goTo(previousPane, true)
+  else status('No previous pane.')
+}
+
 function checkedSplit(tiling: Tiling, bounds: Box, id: string, target: string, direction: Direction): Tiling {
   const next = splitPane(tiling, bounds, target, id, direction)
   if (!next) { splitError(target); throw new Error(`Can’t split ${state.panes.find(pane => pane.id === target)?.label ?? 'this pane'}. ${SPLIT_REFUSAL}`) }
@@ -616,6 +669,7 @@ function renderPanes(): void {
   const chips = $('pane-chips')
   chips.replaceChildren()
   const paneChips = strip.hidden ? chips : strip
+  let index = 0
   for (const pane of state.panes) {
     const view = views.get(pane.id) ?? createPane(pane)
     const parked = !tiles.has(pane.id)
@@ -644,6 +698,13 @@ function renderPanes(): void {
     chipLabel.className = 'chip-label'
     chipLabel.textContent = `${pane.label}${parked ? ' · parked' : ''}`
     chip.append(dot, chipLabel)
+    if (++index < 10) {
+      const key = document.createElement('kbd')
+      key.textContent = String(index)
+      key.className = 'chip-key'
+      key.setAttribute('aria-hidden', 'true')
+      chip.prepend(key)
+    }
     paneChips.append(chip)
     if (pane.id === focusedChip) chip.focus({ preventScroll: true })
   }
@@ -985,10 +1046,11 @@ layoutMenu.append(
   layoutAction('Split below', () => withCurrent(id => openSplit(id, 'below'))),
   layoutAction('Equal sizes', () => changeTiles(tiling => ({ ...tiling, root: equalise(tiling.root) }))),
   ...directions.map(([direction, label]) => layoutAction(`Move ${label.toLowerCase()}`, () => withCurrent(id => movePane(id, direction)))),
-  layoutAction('Swap with…', () => withCurrent(id => openPaneChoice('swap', id))),
+  layoutAction('Swap with…', () => workspaceMode ? openPaneJump('swap') : withCurrent(id => openPaneChoice('swap', id))),
   layoutAction('Maximise / restore', () => withCurrent(id => changeTiles(tiling => maximise(tiling, id)))),
   layoutAction('Park', () => withCurrent(id => changeTiles(tiling => parkPane(tiling, id)))),
-  layoutAction('Go to pane…', () => openPaneChoice('go'))
+  layoutAction('Go to pane…', () => workspaceMode ? openPaneJump('go') : openPaneChoice('go')),
+  layoutAction('Previous pane', goToPrevious)
 )
 for (const id of ['layout-menu-toggle', 'zen-layout']) {
   $(id).addEventListener('click', () => positionMenu(layoutMenu, $(id)))
@@ -1016,6 +1078,7 @@ for (const id of ['workspace-badge', 'floating-badge']) {
     else void run(async () => api.setWorkspaceMode(true))
   })
 }
+$('workspace-go').addEventListener('click', () => openPaneJump('go'))
 $('workspace-help').addEventListener('click', openWorkspaceGuide)
 $('workspace-type').addEventListener('click', () => leaveWorkspace(state.tiling.current))
 
@@ -1099,11 +1162,14 @@ function renderWorkspaceMode(): void {
 function receiveWorkspaceMode(active: boolean, paneId?: string): void {
   if (active && !workspaceMode) modeOrigin = paneId ?? state.tiling.current
   if (!active && workspaceMode) {
-    for (const id of ['workspace-guide', 'tile-choice', 'workspace-url']) $<HTMLDialogElement>(id).close()
+    for (const id of ['workspace-guide', 'pane-jump', 'tile-choice', 'workspace-url']) $<HTMLDialogElement>(id).close()
   }
   workspaceMode = active
   if (paneId) setCurrent(paneId)
-  if (active && !document.querySelector('dialog[open]')) workspace.focus({ preventScroll: true })
+  if (active) {
+    closeMenus()
+    if (!document.querySelector('dialog[open]')) workspace.focus({ preventScroll: true })
+  }
   renderWorkspaceMode()
 }
 
@@ -1193,7 +1259,7 @@ function resizeCurrent(id: string, key: string): void {
 }
 
 function workspaceCommand(key: string): boolean {
-  const choice = $<HTMLDialogElement>('tile-choice')
+  const choice = paneJump.open ? paneJump : $<HTMLDialogElement>('tile-choice')
   if (choice.open) {
     const match = [...choice.querySelectorAll<HTMLButtonElement>('[data-choice-key]')].find(item => item.dataset.choiceKey === key)
     match?.click()
@@ -1219,6 +1285,9 @@ function workspaceCommand(key: string): boolean {
   switch (key) {
     case 'Escape': leaveWorkspace(modeOrigin); break
     case 'i': case 'Enter': leaveWorkspace(id); break
+    case 'g': openPaneJump('go'); break
+    case 'x': if (id) openPaneJump('swap'); break
+    case '`': goToPrevious(); break
     case 'v': case 's': if (id) openSplit(id, key === 'v' ? 'right' : 'below'); break
     case '<': case '>': case '-': case '+': if (id) resizeCurrent(id, key); break
     case '=': changeTiles(tiling => ({ ...tiling, root: equalise(tiling.root) })); break
@@ -1238,7 +1307,9 @@ function workspaceCommand(key: string): boolean {
     case 't': toggleChrome('toolbarsHidden'); break
     case 'Z': toggleChrome('zen'); break
     case '?': openWorkspaceGuide(); break
-    default: return false
+    default:
+      if (!/^[1-9]$/.test(key)) return false
+      if (state.panes[Number(key) - 1]) goTo(state.panes[Number(key) - 1].id, true)
   }
   return true
 }

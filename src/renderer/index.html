@@ -65,6 +65,7 @@
     </aside>
   </main>
   <div id="workspace-hints" aria-label="Workspace shortcuts" hidden>
+    <button id="workspace-go"><kbd>g</kbd> go to pane</button>
     <span><kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> focus</span>
     <span><kbd>v</kbd> <kbd>s</kbd> split</span>
     <span><kbd>H</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> move</span>
@@ -80,6 +81,10 @@
     <button id="zen-layout" popovertarget="layout-menu">Layout ▾</button>
     <button id="exit-zen">Exit zen</button>
   </aside>
+  <dialog id="pane-jump" aria-labelledby="pane-jump-title">
+    <header><h2 id="pane-jump-title"></h2><button data-close="pane-jump">Cancel <kbd>Esc</kbd></button></header>
+    <div id="pane-jump-options"></div>
+  </dialog>
   <dialog id="workspace-guide" aria-labelledby="workspace-guide-title">
     <header><h2 id="workspace-guide-title">Workspace keys</h2><span>Use the Layout menu, pane menus, or drag to make the same changes by mouse.</span></header>
     <div id="workspace-guide-sections"></div>

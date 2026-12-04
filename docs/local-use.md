@@ -34,6 +34,8 @@ Choose **More app options → Enter zen** to hide the bars and rail. The floatin
 
 **More app options → Workspace mode (vim-style keys)** is a separate opt-in and starts off. Cmd/Ctrl+J or F6 enters the mode from the shell or a page; the first chord is changeable from the same menu. The badge, white pane outline and bottom hint bar show that keys now control Lookover. Press `?` for the complete key map, `h`/`j`/`k`/`l` or arrows to move focus, `v`/`s` to split, or `z` to maximise or restore a pane. The mode stays on until you leave: `Esc` returns to the pane you started in, `Enter` or `i` types in the current pane, and clicking a page returns to it. Press the configured chord again to leave and send that chord to the page. With the opt-in off, both entry keys go straight to the page.
 
+In Workspace mode, `1`–`9` follows chip order and the backtick returns to the previous pane. `g` opens a letter sheet for all panes, including parked panes. Choosing a parked pane takes the current tile without reloading either page. `x` opens the same sheet to swap panes. You can click the choices or open them from Layout.
+
 ## Opening links
 
 Right-click a link for **Open in new pane**, **Open here**, or **Open in system browser**. HTTP(S) links using `target=_blank` or `window.open` open another pane instead of a native popup. The new pane's chip is inserted after its source; the pane tiles beside the source if it can, elsewhere if there is room, or starts parked. It shares the source session, inherits the source context, colour, and viewport width, and gets the next available numbered label. The app refuses additional panes at the 16-pane limit with a status message. Only HTTP(S) URLs may open in the system browser; browser permissions remain denied.

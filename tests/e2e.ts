@@ -999,9 +999,13 @@ try {
   await page.evaluate(({ first, second, revision }) => window.review.saveTiling({
     root: { axis: 'x', ratio: 0.5, first: { paneId: first }, second: { paneId: second } }, current: first, maximised: null
   }, revision), { first: admin.id, second: viewer.id, revision: workspaceFixture.revision })
+  await application!.close(); application = undefined
+  await launch()
   await page.waitForFunction(() => document.querySelectorAll('.pane:not(.minimized)').length === 2)
   const workspaceGuests = await guestIds()
   const adminGuest = workspaceGuests[0]
+  await waitRole(adminGuest, 'admin')
+  await waitRole(workspaceGuests[1], 'viewer')
   await guestValue(adminGuest, `window.reviewKeys = []; window.addEventListener('keydown', event => window.reviewKeys.push(event.key))`)
   await nativeKey('J', [primaryModifier], adminGuest)
   await nativeKey('F6', [], adminGuest)
@@ -1084,6 +1088,47 @@ try {
   assert.deepEqual(await guestIds(), workspaceGuests)
   assert.equal(await guestValue(adminGuest, 'window.reviewKeys[0]'), 'j')
   console.log('PASS workspace commands, key map and zen keep live guests')
+
+  const jumpParked = independent
+  const jumpParkedIndex = workspaceFixture.panes.findIndex(pane => pane.id === jumpParked.id)
+  const jumpGuest = workspaceGuests[jumpParkedIndex]
+  await guestValue(jumpGuest, 'window.jumpMarker = "same document"')
+  await nativeKey('F6', [], adminGuest)
+  await workspaceVisible(true)
+  await waitCurrent(admin.id)
+  const adminFootprint = await bounds(0)
+  await page.keyboard.press('g')
+  await page.locator('#pane-jump').waitFor()
+  const parkedOption = page.locator('#pane-jump-options button.parked').filter({ hasText: jumpParked.label })
+  const jumpLetter = await parkedOption.getAttribute('data-choice-key')
+  assert(jumpLetter)
+  await workspaceScreenshot('go-to-pane')
+  await page.keyboard.press(jumpLetter)
+  await waitCurrent(jumpParked.id)
+  await page.locator('.pane').nth(jumpParkedIndex).locator('webview').waitFor()
+  assert.deepEqual(await bounds(jumpParkedIndex), adminFootprint)
+  await page.keyboard.press('`')
+  await waitCurrent(admin.id)
+  assert.deepEqual(await bounds(0), adminFootprint)
+  await page.keyboard.press('x')
+  await page.locator('#pane-jump').waitFor()
+  const target = page.locator('#pane-jump-options button:not(.parked)').first()
+  const targetLetter = await target.getAttribute('data-choice-key')
+  assert(targetLetter)
+  await page.keyboard.press(targetLetter)
+  await page.waitForFunction(id => {
+    const pane = [...document.querySelectorAll<HTMLElement>('.pane')].find(pane => pane.querySelector('webview')?.getWebContentsId() === id)
+    return !!pane && pane.style.left !== '0px'
+  }, adminGuest)
+  await page.keyboard.press('1')
+  await waitCurrent(admin.id)
+  await page.keyboard.press('2')
+  await waitCurrent(viewer.id)
+  await page.keyboard.press('i')
+  await workspaceVisible(false)
+  assert.deepEqual(await guestIds(), workspaceGuests)
+  assert.equal(await guestValue(jumpGuest, 'window.jumpMarker'), 'same document')
+  console.log('PASS workspace letter, numbered and previous-pane jumps preserve live guests and parked placement')
   const capResult = await page.evaluate(async () => {
     const state = (await window.review.load()).state
     const template = state.panes[0]

@@ -9,10 +9,12 @@ export function validWorkspaceChord(value: string): boolean {
 
 export const workspaceKeyGroups = [
   ['Move around', [
-    [['h', 'j', 'k', 'l'], 'Focus left, down, up, right'], [['←', '↓', '↑', '→'], 'Same, with arrows']
+    [['h', 'j', 'k', 'l'], 'Focus left, down, up, right'], [['←', '↓', '↑', '→'], 'Same, with arrows'],
+    [['1–9'], 'Focus by chip order'], [['g', 'letter'], 'Go to a pane, including parked panes'], [['`'], 'Previous pane']
   ]],
   ['Arrange', [
     [['v'], 'Split right'], [['s'], 'Split below'], [['H', 'J', 'K', 'L'], 'Move left, down, up, right'],
+    [['x', 'letter'], 'Swap with another pane'],
     [['<', '>'], 'Narrower, wider'], [['-', '+'], 'Shorter, taller'], [['='], 'Equal sizes'],
     [['z'], 'Maximise or restore'], [['C', 'G', 'F'], 'Columns, Grid, Focus preset']
   ]],
@@ -28,5 +30,6 @@ export const workspaceKeyGroups = [
 
 export const guestWorkspaceKeys = new Set<string>([
   ...workspaceKeyGroups.flatMap(([, rows]) => rows.flatMap(([keys]) => [...keys])),
-  'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape', 'i'
+  ...'abcdefghijklmnopqrstuvwxyz0123456789', '`',
+  'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape'
 ])
