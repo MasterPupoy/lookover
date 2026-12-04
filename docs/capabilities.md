@@ -7,7 +7,7 @@ Proof names are exact `PASS` labels from [the desktop fixture](../tests/e2e.ts) 
 ## Panes and sessions
 
 | ID | Observable capability | Current implementation | Platform dependency | Automated proof | Candidate port |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | PANE-01 | Add a live pane with a role label and HTTP(S) start URL. | `src/renderer/src/index.ts` `openPane`, `#pane-form`, `createPane` | Electron `<webview>` | `PASS two isolated panes logged in as admin and viewer` | browser surface |
 | PANE-02 | Signing in directly in independently added panes gives each role a separate persistent Chromium session that retains its login after relaunch. | `src/renderer/src/index.ts` `#pane-form`, `createPane`; `src/main/index.ts` `createWindow` | `<webview partition="persist:…">`, `session.fromPartition` | `PASS both role sessions, panes and pending findings survive relaunch` | browser surface |
 | PANE-03 | Rename an existing pane without replacing its guest. | `src/renderer/src/index.ts` `openPane`, `#pane-form`, `renderPanes` | `<webview>` | none | browser surface |
