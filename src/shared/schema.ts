@@ -56,7 +56,8 @@ export const chromeSchema = z.object({
   sidebarHidden: z.boolean().default(false),
   topBarHidden: z.boolean().default(false),
   toolbarsHidden: z.boolean().default(false),
-  zen: z.boolean().default(false)
+  zen: z.boolean().default(false),
+  keyboardShortcuts: z.boolean().default(false)
 })
 export const layoutSchema = z.enum(['columns', 'grid', 'focus'])
 export const focusPaneIdSchema = paneId.nullable()
@@ -65,7 +66,7 @@ export const stateSchema = z.object({
   panes: panesSchema,
   findings: z.array(z.union([elementFindingSchema, generalFindingSchema])),
   sensitivePaths: pathsSchema, lastExport: z.string().nullable(),
-  chrome: chromeSchema.default({ sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false }),
+  chrome: chromeSchema.prefault({}),
   layout: layoutSchema.default('columns'),
   focusPaneId: focusPaneIdSchema.default(null)
 }).transform(state => ({

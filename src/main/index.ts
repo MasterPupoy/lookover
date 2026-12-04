@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName, sensitivePageUrl } from '../shared/logic'
-import type { AppState, ChromeState, ElementFinding, ExportPane, Finding, LinkAction, Pane, ReviewEvent, Selection } from '../shared/model'
+import { chromeShortcuts, type AppState, type ElementFinding, type ExportPane, type Finding, type LinkAction, type Pane, type ReviewEvent, type Selection } from '../shared/model'
 import { batchIdsSchema, chromeSchema, focusPaneIdSchema, layoutSchema, panesSchema, pathsSchema, selectionSchema, stateSchema } from '../shared/schema'
 import { productName } from '../../package.json'
 
@@ -24,7 +24,6 @@ interface GuestAttachment {
   reject(error: Error): void
 }
 const attachments = new Map<number, GuestAttachment>()
-const chromeKeys: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen' }
 let operations = Promise.resolve<unknown>(undefined)
 
 function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -59,8 +58,8 @@ function showFailure(error: unknown): void {
 }
 function bindChromeShortcuts(contents: Electron.WebContents): void {
   contents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !input.shift || !(input.control || input.meta) || input.alt) return
-    const key = chromeKeys[input.key.toLowerCase()]
+    if (!state.chrome.keyboardShortcuts || input.type !== 'keyDown' || input.isAutoRepeat || !input.shift || !(input.control || input.meta) || input.alt) return
+    const key = chromeShortcuts[input.key.toLowerCase()]
     if (!key) return
     event.preventDefault()
     notify({ kind: 'toggleChrome', key })

@@ -57,6 +57,10 @@ export interface ChromeState {
   topBarHidden: boolean
   toolbarsHidden: boolean
   zen: boolean
+  keyboardShortcuts: boolean
+}
+export const chromeShortcuts: Readonly<Partial<Record<string, keyof ChromeState>>> = {
+  f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen'
 }
 export type LayoutPreset = 'columns' | 'grid' | 'focus'
 export interface AppState {

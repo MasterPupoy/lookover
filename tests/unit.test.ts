@@ -111,7 +111,7 @@ describe('role colours', () => {
 
 describe('zen chrome state', () => {
   test('starts outside zen and migrates state without chrome', () => {
-    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false }
+    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false }
     expect(initialState().chrome).toEqual(expected)
     const { chrome: _chrome, ...legacy } = initialState()
     expect(stateSchema.parse(legacy).chrome).toEqual(expected)
@@ -119,13 +119,13 @@ describe('zen chrome state', () => {
 
   test('migrates missing zen without changing existing chrome preferences', () => {
     const chrome = { sidebarHidden: true, topBarHidden: false, toolbarsHidden: true }
-    expect(chromeSchema.parse(chrome)).toEqual({ ...chrome, zen: false })
-    expect(stateSchema.parse({ ...initialState(), chrome }).chrome).toEqual({ ...chrome, zen: false })
+    expect(chromeSchema.parse(chrome)).toEqual({ ...chrome, zen: false, keyboardShortcuts: false })
+    expect(stateSchema.parse({ ...initialState(), chrome }).chrome).toEqual({ ...chrome, zen: false, keyboardShortcuts: false })
   })
 
   test('round-trips zen on and off independently of other chrome preferences', () => {
     for (const zen of [true, false]) {
-      const state = { ...initialState(), chrome: { sidebarHidden: false, topBarHidden: true, toolbarsHidden: false, zen } }
+      const state = { ...initialState(), chrome: { ...initialState().chrome, topBarHidden: true, zen } }
       expect(chromeSchema.parse(state.chrome)).toEqual(state.chrome)
       expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
     }
@@ -138,6 +138,16 @@ describe('zen chrome state', () => {
       expect(() => stateSchema.parse({ ...initialState(), chrome })).toThrow()
     }
   })
+})
+
+test('keyboard shortcuts default off in legacy profiles and persist when enabled', () => {
+  const initial = initialState()
+  const { keyboardShortcuts, ...legacyChrome } = initial.chrome
+  expect(keyboardShortcuts).toBe(false)
+  expect(stateSchema.parse({ ...initial, chrome: { ...legacyChrome, zen: true } }).chrome).toEqual({ ...initial.chrome, zen: true })
+  const enabled = { ...initial, chrome: { ...initial.chrome, keyboardShortcuts: true } }
+  expect(stateSchema.parse(JSON.parse(JSON.stringify(enabled)))).toEqual(enabled)
+  expect(() => chromeSchema.parse({ keyboardShortcuts: 'true' })).toThrow()
 })
 
 describe('layout state', () => {
@@ -173,7 +183,7 @@ describe('slice two export and migration', () => {
     expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: '', colour: roleColours[0] })
     expect(state.findings[0]).toMatchObject({ kind: 'element', exportedAt, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
     expect(state.findings[0].archivedAt).toBeUndefined()
-    expect(state.chrome).toEqual({ sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false })
+    expect(state.chrome).toEqual(initialState().chrome)
   })
 
   test('round-trips general notes without page data and writes absolute screenshot paths', () => {

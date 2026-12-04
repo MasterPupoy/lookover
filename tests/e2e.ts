@@ -120,6 +120,31 @@ async function guestAreaRatio(): Promise<number> {
   })
 }
 
+async function guestChromeChord(id: number, key: string): Promise<void> {
+  await application!.evaluate(({ webContents }, data) => {
+    const guest = webContents.fromId(data.id)!
+    guest.focus()
+    const modifiers: ('meta' | 'control' | 'shift')[] = [data.mac ? 'meta' : 'control', 'shift']
+    guest.sendInputEvent({ type: 'keyDown', keyCode: data.key, modifiers })
+    guest.sendInputEvent({ type: 'keyUp', keyCode: data.key, modifiers })
+  }, { id, key, mac: process.platform === 'darwin' })
+}
+
+async function fixtureScreenshot(name: string): Promise<void> {
+  await page.screenshot({
+    path: join('/tmp/lookover-slice5', `${name}.png`),
+    mask: [page.locator('#export-path')],
+    maskColor: '#141d29'
+  })
+}
+
+async function setKeyboardShortcuts(enabled: boolean): Promise<void> {
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-keyboard-shortcuts').click()
+  await page.waitForFunction(value => document.getElementById('toggle-keyboard-shortcuts')?.getAttribute('aria-pressed') === String(value), enabled)
+  if (await page.locator('#app-menu').isVisible()) await page.locator('#app-more').click()
+}
+
 async function exerciseShortcuts(id: number, focus: 'shell' | 'guest'): Promise<void> {
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   const originalIds = await guestIds()
@@ -129,15 +154,7 @@ async function exerciseShortcuts(id: number, focus: 'shell' | 'guest'): Promise<
       if (focus === 'shell') {
         await page.locator(field === 'topBarHidden' && !hidden ? '#restore-topbar' : '#add-pane').focus()
         await page.keyboard.press(`${modifier}+Shift+${key}`)
-      } else {
-        await application!.evaluate(({ webContents }, data) => {
-          const guest = webContents.fromId(data.id)!
-          guest.focus()
-          const modifiers: ('meta' | 'control' | 'shift')[] = [data.mac ? 'meta' : 'control', 'shift']
-          guest.sendInputEvent({ type: 'keyDown', keyCode: data.key, modifiers })
-          guest.sendInputEvent({ type: 'keyUp', keyCode: data.key, modifiers })
-        }, { id, key, mac: process.platform === 'darwin' })
-      }
+      } else await guestChromeChord(id, key)
       await page.waitForFunction(({ field, hidden }) => window.review.load().then(({ state }) => state.chrome[field] === hidden), { field, hidden })
       assert.deepEqual(await guestIds(), originalIds)
       assert.equal(await guestValue(originalIds[0], 'window.markerForChrome'), 'admin-still-here')
@@ -439,6 +456,31 @@ try {
   assert.equal(await guestValue(viewerId, 'location.href'), viewerUrl)
   assert.equal(await guestValue(viewerId, 'window.scrollY'), viewerScroll)
 
+  const chromeWithoutShortcuts = (await page.evaluate(async () => (await window.review.load()).state)).chrome
+  assert.equal(chromeWithoutShortcuts.keyboardShortcuts, false)
+  await guestValue(viewerId, `window.fixtureChords = []; document.addEventListener('keydown', event => {
+    if (event.shiftKey && (event.metaKey || event.ctrlKey)) window.fixtureChords.push(event.key.toLowerCase())
+  })`)
+  for (const key of ['F', 'T', 'B', 'Enter']) await guestChromeChord(viewerId, key)
+  await page.waitForFunction(async () => (await (document.querySelectorAll('webview')[1] as Electron.WebviewTag).executeJavaScript('window.fixtureChords.length')) === 4)
+  assert.deepEqual(await guestValue(viewerId, 'window.fixtureChords'), ['f', 't', 'b', 'enter'])
+  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).chrome, chromeWithoutShortcuts)
+  await mkdir('/tmp/lookover-slice5', { recursive: true })
+  await page.locator('#app-more').click()
+  assert.equal(await page.locator('#toggle-zen').getAttribute('title'), null)
+  assert.equal(await page.locator('#toggle-findings').getAttribute('title'), null)
+  assert.equal(await page.locator('#keyboard-shortcut-state').textContent(), 'Off')
+  await fixtureScreenshot('keyboard-shortcuts-off')
+  await page.locator('#toggle-zen').click()
+  await page.locator('#exit-zen').click()
+  await page.locator('#app-header').waitFor({ state: 'visible' })
+  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).chrome, chromeWithoutShortcuts)
+  await setKeyboardShortcuts(true)
+  assert.equal(await page.locator('#toggle-findings').getAttribute('title'), 'Cmd/Ctrl+Shift+F')
+  await page.locator('#app-more').click()
+  await fixtureScreenshot('keyboard-shortcuts-on')
+  await page.locator('#app-more').click()
+  console.log('PASS global chords reach the guest by default; opt-in, hints and mouse-only zen work')
   await exerciseShortcuts(viewerId, 'shell')
   await exerciseShortcuts(viewerId, 'guest')
   await page.locator('#app-more').click()
@@ -624,12 +666,7 @@ try {
   console.log('PASS permanent delete removes capture PNG but preserves exports; archive state survives relaunch with Active as default')
   // Inline notes retain captures on dismissal and stay inside the picked guest.
   await page.locator('#filter-archive').selectOption('active')
-  await mkdir('/tmp/lookover-slice5', { recursive: true })
-  const screenshot = (name: string) => page.screenshot({
-    path: join('/tmp/lookover-slice5', `${name}.png`),
-    mask: [page.locator('#export-path')],
-    maskColor: '#141d29'
-  })
+  await setKeyboardShortcuts(false)
   for (const index of [2, 3]) await page.locator('.pane').nth(index).getByLabel('Viewport width').selectOption('fill')
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes.slice(2).every(pane => pane.width === 'fill')))
   const proofPane = page.locator('.pane').nth(0)
@@ -656,7 +693,7 @@ try {
       note.x >= guest.x + target.x + target.width - 1 || note.x + note.width <= guest.x + target.x + 1, 'Inline note must be next to the target')
   }
   await assertInlineBounds('#action', false)
-  await screenshot('inline-note')
+  await fixtureScreenshot('inline-note')
   await page.locator('#inline-note-text').fill('Inline shortcut proof')
   const notePaneWidth = (await proofPane.boundingBox())!.width
   await page.locator('#collapse-findings').click()
@@ -676,7 +713,7 @@ try {
   const keptFinding = await inline.getAttribute('data-finding-id')
   assert(keptFinding && keptFinding !== regularFinding)
   await assertInlineBounds('#edge-action', true)
-  await screenshot('inline-note-390')
+  await fixtureScreenshot('inline-note-390')
   await page.locator('#inline-note-keep').click()
   await inline.waitFor({ state: 'hidden' })
   assert.equal((await page.evaluate(async id => (await window.review.load()).state.findings.find(finding => finding.id === id), keptFinding))?.note, '')
@@ -689,17 +726,12 @@ try {
   await inline.waitFor({ state: 'hidden' })
   assert.equal((await page.evaluate(async id => (await window.review.load()).state.findings.find(finding => finding.id === id), escapedFinding))?.note, '')
   await proofPane.getByLabel('Viewport width').selectOption('fill')
+  await setKeyboardShortcuts(true)
 
   // Zen shortcut respects the guest/shell Escape boundary and existing chrome preferences.
   const chromeBeforeZen = (await page.evaluate(async () => (await window.review.load()).state)).chrome
   await guestValue(proofIds[0], `window.escapeSeen = false; document.addEventListener('keydown', event => { if (event.key === 'Escape') window.escapeSeen = true })`)
-  await application!.evaluate(({ webContents }, data) => {
-    const guest = webContents.fromId(data.id)!
-    guest.focus()
-    const modifiers: ('meta' | 'control' | 'shift')[] = [data.mac ? 'meta' : 'control', 'shift']
-    guest.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers })
-    guest.sendInputEvent({ type: 'keyUp', keyCode: 'Enter', modifiers })
-  }, { id: proofIds[0], mac: process.platform === 'darwin' })
+  await guestChromeChord(proofIds[0], 'Enter')
   await page.waitForFunction(() => document.body.classList.contains('zen'))
   await page.waitForFunction(() => window.review.load().then(({ state }) => state.chrome.zen))
   for (const selector of ['.zen-pill', '#zen-count', '#zen-copy', '#zen-open-findings', '#exit-zen']) assert(await page.locator(selector).first().isVisible())
@@ -716,7 +748,7 @@ try {
   await page.locator('#findings-sidebar').waitFor({ state: 'visible' })
   assert.deepEqual(await page.locator('webview').first().boundingBox(), zenGuestBounds, 'Zen rail must overlay without resizing guests')
   await page.locator('#collapse-findings').click()
-  await screenshot('zen')
+  await fixtureScreenshot('zen')
   await page.locator('#exit-zen').focus()
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.body.classList.contains('zen'))
@@ -741,7 +773,7 @@ try {
     return rects.length >= 4 && rects.every(rect => rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight) && rects[0].top === rects[1].top && rects[2].top > rects[0].top
   })
   await assertLiveGuests()
-  await screenshot('grid')
+  await fixtureScreenshot('grid')
   await page.locator('#layout-preset').selectOption('focus')
   await page.waitForFunction(() => document.body.dataset.layout === 'focus')
   await page.getByRole('button', { name: 'Focus Viewer', exact: true }).click()
@@ -756,7 +788,7 @@ try {
     const bounds = view.getBoundingClientRect()
     return bounds.width > 0 && bounds.height > 0 && (index === 1 ? bounds.left >= 0 : bounds.right < 0)
   })), 'Only the focused guest is on-screen; all parked guests retain their boxes')
-  await screenshot('focus')
+  await fixtureScreenshot('focus')
   await page.locator('#layout-preset').selectOption('columns')
   await page.waitForFunction(() => document.body.dataset.layout === 'columns')
   assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.width), widthsBeforeLayouts)
@@ -772,6 +804,7 @@ try {
   assert.equal(restoredLayout.layout, 'focus')
   assert.equal(restoredLayout.focusPaneId, focusedId)
   assert.equal(restoredLayout.chrome.zen, true)
+  assert.equal(restoredLayout.chrome.keyboardShortcuts, true)
   assert(await page.locator('body').evaluate(element => element.classList.contains('zen') && element.dataset.layout === 'focus'))
   assert(await page.locator('#focus-strip').isVisible())
   await page.locator('#exit-zen').click()

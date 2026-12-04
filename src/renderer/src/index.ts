@@ -1,5 +1,5 @@
 import './style.css'
-import { roleColours, type AppState, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
+import { chromeShortcuts, roleColours, type AppState, type ChromeState, type Finding, type FindingFilter, type LayoutPreset, type Pane, type ReviewAPI, type RoleColour, type Selection } from '../../shared/model'
 import { findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { placeInlineNote } from './inline-note'
 
@@ -168,7 +168,7 @@ noteResize.observe($('inline-note'))
 document.addEventListener('scroll', positionInlineNote, true)
 window.addEventListener('resize', positionInlineNote)
 function renderChrome(): void {
-  const { zen, topBarHidden, toolbarsHidden } = state.chrome
+  const { zen, topBarHidden, toolbarsHidden, keyboardShortcuts } = state.chrome
   if (document.body.classList.contains('zen') !== zen || topBarHidden || toolbarsHidden) closeMenus()
   if (!zen) zenFindingsOpen = false
   document.body.classList.toggle('zen', zen)
@@ -177,6 +177,15 @@ function renderChrome(): void {
   $('restore-topbar').hidden = zen || !topBarHidden
   $('zen-findings').hidden = !zen
   renderFindingsChrome()
+  $('toggle-keyboard-shortcuts').setAttribute('aria-pressed', String(keyboardShortcuts))
+  $('keyboard-shortcut-state').textContent = keyboardShortcuts ? 'On' : 'Off'
+  for (const [id, chord] of [
+    ['toggle-toolbars', 'B'], ['toggle-findings', 'F'], ['toggle-topbar', 'T'],
+    ['restore-topbar', 'T'], ['toggle-zen', 'Enter'], ['exit-zen', 'Enter']
+  ]) {
+    if (keyboardShortcuts) $(id).title = `Cmd/Ctrl+Shift+${chord}`
+    else $(id).removeAttribute('title')
+  }
   for (const [id, key, label] of [
     ['toggle-findings', 'sidebarHidden', 'findings'],
     ['toggle-topbar', 'topBarHidden', 'top bar'],
@@ -737,6 +746,7 @@ $('collapse-findings').addEventListener('click', () => {
   else toggleChrome('sidebarHidden')
 })
 for (const id of ['toggle-zen', 'exit-zen']) $(id).addEventListener('click', () => { closeMenus(); toggleChrome('zen') })
+$('toggle-keyboard-shortcuts').addEventListener('click', () => toggleChrome('keyboardShortcuts'))
 $('zen-open-findings').addEventListener('click', () => showZenFindings(!zenFindingsOpen))
 $('expand-findings').addEventListener('click', () => toggleChrome('sidebarHidden'))
 $('app-menu').addEventListener('beforetoggle', event => {
@@ -780,9 +790,8 @@ document.addEventListener('keydown', event => {
     else toggleChrome('zen')
     return
   }
-  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
-  const shortcuts: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen' }
-  const key = shortcuts[event.key.toLowerCase()]
+  if (!state.chrome.keyboardShortcuts || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
+  const key = chromeShortcuts[event.key.toLowerCase()]
   if (!key) return
   event.preventDefault()
   toggleChrome(key)

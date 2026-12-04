@@ -31,6 +31,8 @@ body.mac .app-header { padding-left: 80px; }
 .popup-menu { position: fixed; inset: auto; margin: 0; width: 240px; max-width: calc(100vw - 12px); padding: 5px; color: #e8edf4; background: #1b2533; border: 1px solid #526079; border-radius: 7px; box-shadow: 0 5px 18px #0006; }
 .popup-menu:popover-open { display: flex; flex-direction: column; gap: 4px; overflow: auto; }
 .popup-menu button { text-align: left; }
+#toggle-keyboard-shortcuts { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#keyboard-shortcut-state { color: #b2c0d4; }
 .menu-context { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; font-size: 12px; padding: 5px; margin: 0; color: #b8cde9; }
 .menu-forward, .menu-small-navigation { display: none; }
 main { display: flex; flex: 1; min-height: 0; min-width: 0; gap: 6px; padding: 6px; }

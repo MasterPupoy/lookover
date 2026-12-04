@@ -97,10 +97,14 @@ Role colour is the one new piece of state Part 1 needs: each pane gets a colour 
 **Part 2 (implemented):**
 
 6. **Inline note (done):** after picking, the note box appears next to the picked element (in the shell, overlaid on the pane; nothing injected into the guest) instead of the modal. Cmd/Ctrl+Enter saves; "Keep without note" or Escape closes it and keeps the finding. The box flips/clamps within the pane, including at 390px.
-7. **Zen mode (done):** hides the app bar, pane toolbars and rail so panes run edge to edge. Each pane keeps a small floating pill (role, Pick, menu). The corner controls show the unsent count, copy findings, open an overlay rail or exit zen. Enter from More. Escape exits when focus is in the shell, after dismissing any open transient UI; inside a page, Escape stays with the page. Cmd/Ctrl+Shift+Enter toggles zen from either surface. The zen preference persists independently of other chrome settings.
+7. **Zen mode (done):** hides the app bar, pane toolbars and rail so panes run edge to edge. Each pane keeps a small floating pill (role, Pick, menu). The corner controls show the unsent count, copy findings, open an overlay rail or exit zen. Enter from More. Escape exits when focus is in the shell, after dismissing any open transient UI; inside a page, Escape stays with the page. With keyboard shortcuts enabled, Cmd/Ctrl+Shift+Enter toggles zen from either surface. The zen preference persists independently of other chrome settings.
 8. **Layout switch (done):** Columns, Grid (2×2 for 3–4 panes), or Focus (one large pane with the others reachable by role chips). Preset and focused pane survive restart. Layouts are CSS only: live webviews stay attached and out-of-focus panes are parked offscreen.
 
-Unchanged: every existing feature and the Cmd/Ctrl+Shift+F/T/B shortcuts.
+9. **Opt-in keyboard shortcuts (done; operator, 2026-12-04):**
+
+   > btw, modal keeb shortcust i think should be opt in. probably shortcuts in general. so that its friendly to our usual testers/qa people that is not used to it.
+
+   **More → Keyboard shortcuts** is off by default, including on existing profiles. When off, Lookover does not intercept Cmd/Ctrl+Shift+F/T/B/Enter. When on, these chords toggle findings, the app bar, pane toolbars and zen in the shell or a focused guest. Local controls keep their own keys, including Escape for Pick and note dismissal, Cmd/Ctrl+Enter to save a note, and arrow keys on focused separators. Every chrome action remains reachable by mouse.
 
 Still deferred: synced navigation, MCP endpoint, re-locating findings after reload.
 
@@ -114,7 +118,7 @@ Raw (2026-12-04):
 
 Interpretation, to be confirmed before building:
 
-- **Tiling with keyboard-driven modal navigation:** a tiling-window-manager style workspace (split, move, resize and focus panes from the keyboard) driven by a vim-like normal mode, without stealing keys from the page while it has focus. Overlaps with the slice-4 layout switch (Columns/Grid/Focus), which may become presets of the tiling model.
+- **Tiling with keyboard-driven modal navigation:** a tiling-window-manager style workspace (split, move, resize and focus panes from the keyboard) driven by a vim-like normal mode, without stealing keys from the page while it has focus. Modal navigation must be opt-in, likely through its own setting. Overlaps with the slice-4 layout switch (Columns/Grid/Focus), which may become presets of the tiling model.
 - **Workspaces:** a workspace gathers panes, saved pages/links and notes; workspaces nest in folders to organise scenarios. Open: whether logins are per workspace or shared across workspaces for the same role.
 - **Import/export (Postman-style):** a workspace or folder exports to one file (structure, links, pane setup, notes; never cookies or credentials) that a peer can import.
 
