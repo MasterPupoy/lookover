@@ -24,6 +24,8 @@ Each pane has a role colour, also used in its app-bar chip, page-edge line and f
 
 **Findings** collapses the 300px rail to a 44px strip with expand, unsent count, **+ Note**, and **Copy for agent**. Expanded rail filters appear as compact chips and all card/selection/archive actions remain available. The Copy tooltip explains selection/default-send scope. **Toolbars** hides/shows the one-row pane toolbars. Shortcuts work in the shell and focused guest panes: **Cmd/Ctrl+Shift+F** (findings), **Cmd/Ctrl+Shift+T** (app bar), **Cmd/Ctrl+Shift+B** (pane toolbars). These preferences persist. A **Show top bar** control remains reachable while the app bar is hidden.
 
+Choose **More app options → Enter zen** to hide the bars and rail. The floating role pill keeps **Pick** and the pane menu reachable. Use the corner controls to copy findings, open the rail over the guest pages, or **Exit zen**. **Cmd/Ctrl+Shift+Enter** toggles zen; **Escape** exits from the shell after it dismisses any open overlay, but stays with the page when a guest is focused. Zen persists and restores your separate bar/rail preferences on exit.
+
 ## Opening links
 
 Right-click a link for **Open in new pane**, **Open here**, or **Open in system browser**. HTTP(S) links using `target=_blank` or `window.open` open another pane instead of a native popup. The new pane is inserted after its source, uses the same session, inherits its context and colour, and gets the next available numbered label. The app refuses additional panes at the 16-pane limit with a status message. Only HTTP(S) URLs may open in the system browser; browser permissions remain denied.

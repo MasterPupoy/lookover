@@ -11,6 +11,7 @@ let guestPreload: string
 let editingPane: string | null = null
 let editingFinding: string | null = null
 let inlineFinding: string | null = null
+let zenFindingsOpen = false
 let actions = Promise.resolve()
 let sending = false
 const selected = new Set<string>()
@@ -47,6 +48,9 @@ function status(message: string, error = false): void {
   $('status').textContent = message
   $('status').title = message
   $('status').classList.toggle('error', error)
+  $('zen-status').textContent = error ? message : ''
+  $('zen-status').title = error ? message : ''
+  $('zen-status').hidden = !error
 }
 async function run(action: () => Promise<void>): Promise<void> {
   try { await action() } catch (error) { status(error instanceof Error ? error.message : 'Operation failed.', true) }
@@ -155,12 +159,15 @@ noteResize.observe($('workspace'))
 document.addEventListener('scroll', positionInlineNote, true)
 window.addEventListener('resize', positionInlineNote)
 function renderChrome(): void {
-  if (state.chrome.topBarHidden || state.chrome.toolbarsHidden) closeMenus()
-  $('app-header').hidden = state.chrome.topBarHidden
-  $('restore-topbar').hidden = !state.chrome.topBarHidden
-  $('findings-sidebar').hidden = state.chrome.sidebarHidden
-  $('findings-collapsed').hidden = !state.chrome.sidebarHidden
-  document.body.classList.toggle('toolbars-hidden', state.chrome.toolbarsHidden)
+  const { zen, topBarHidden, toolbarsHidden } = state.chrome
+  if (document.body.classList.contains('zen') !== zen || topBarHidden || toolbarsHidden) closeMenus()
+  if (!zen) zenFindingsOpen = false
+  document.body.classList.toggle('zen', zen)
+  document.body.classList.toggle('toolbars-hidden', toolbarsHidden)
+  $('app-header').hidden = zen || topBarHidden
+  $('restore-topbar').hidden = zen || !topBarHidden
+  $('zen-findings').hidden = !zen
+  renderFindingsChrome()
   for (const [id, key, label] of [
     ['toggle-findings', 'sidebarHidden', 'findings'],
     ['toggle-topbar', 'topBarHidden', 'top bar'],
@@ -172,6 +179,19 @@ function renderChrome(): void {
     $(id).setAttribute('aria-pressed', String(!state.chrome[key]))
   }
 }
+function renderFindingsChrome(): void {
+  const { zen, sidebarHidden } = state.chrome
+  $('findings-sidebar').hidden = zen ? !zenFindingsOpen : sidebarHidden
+  $('findings-collapsed').hidden = zen || !sidebarHidden
+  $('zen-open-findings').setAttribute('aria-expanded', String(zenFindingsOpen))
+  $('collapse-findings').setAttribute('aria-label', zen ? 'Close findings' : 'Collapse findings')
+  $('collapse-findings').title = zen ? 'Close findings' : 'Collapse findings'
+}
+function showZenFindings(open: boolean): void {
+  zenFindingsOpen = open
+  renderFindingsChrome()
+  $(open ? 'filter-search' : 'zen-open-findings').focus()
+}
 function toggleChrome(key: keyof ChromeState): void {
   act(async () => { applyState(await api.saveChrome({ ...state.chrome, [key]: !state.chrome[key] })) })
 }
@@ -180,7 +200,7 @@ function createPane(pane: Pane): PaneView {
   element.className = 'pane'
   element.dataset.paneId = pane.id
   const toolbar = document.createElement('form')
-  toolbar.className = 'pane-toolbar'
+  toolbar.className = 'pane-toolbar zen-pill'
   const dot = document.createElement('span')
   dot.className = 'role-dot'
   dot.setAttribute('aria-hidden', 'true')
@@ -503,12 +523,12 @@ function renderPaneFilter(): void {
 }
 function renderBulk(): void {
   const unsent = findingsToSend(state.findings).length
-  for (const id of ['count', 'count-collapsed', 'findings-toggle-count']) $(id).textContent = String(unsent)
+  for (const id of ['count', 'count-collapsed', 'findings-toggle-count', 'zen-count']) $(id).textContent = String(unsent)
   $('selection-count').textContent = `${selected.size} selected`
   $('selection-count').title = 'Selection includes findings hidden by filters.'
   const sendCount = selected.size || unsent
   const hint = `${selected.size ? 'Send selected findings, including selected archived findings.' : 'Send all unsent active findings, including those hidden by filters. Archived findings need explicit selection.'} Writes Markdown and screenshots locally; does not contact an agent.`
-  for (const [id, label] of [['copy-agent', 'Copy for agent'], ['copy-agent-collapsed', 'Copy for agent'], ['export', 'Export']]) {
+  for (const [id, label] of [['copy-agent', 'Copy for agent'], ['copy-agent-collapsed', 'Copy for agent'], ['zen-copy', 'Copy for agent'], ['export', 'Export']]) {
     const control = $<HTMLButtonElement>(id)
     const name = `${label} (${sendCount})`
     if (id !== 'copy-agent-collapsed') control.textContent = name
@@ -671,7 +691,12 @@ $('toggle-findings').addEventListener('click', () => toggleChrome('sidebarHidden
 $('toggle-topbar').addEventListener('click', () => toggleChrome('topBarHidden'))
 $('toggle-toolbars').addEventListener('click', () => toggleChrome('toolbarsHidden'))
 $('restore-topbar').addEventListener('click', () => toggleChrome('topBarHidden'))
-$('collapse-findings').addEventListener('click', () => toggleChrome('sidebarHidden'))
+$('collapse-findings').addEventListener('click', () => {
+  if (state.chrome.zen) showZenFindings(false)
+  else toggleChrome('sidebarHidden')
+})
+for (const id of ['toggle-zen', 'exit-zen']) $(id).addEventListener('click', () => { closeMenus(); toggleChrome('zen') })
+$('zen-open-findings').addEventListener('click', () => showZenFindings(!zenFindingsOpen))
 $('expand-findings').addEventListener('click', () => toggleChrome('sidebarHidden'))
 $('app-menu').addEventListener('beforetoggle', event => {
   if ((event as ToggleEvent).newState === 'open') positionMenu($('app-menu'), $('app-more'))
@@ -706,10 +731,18 @@ $('inline-note').addEventListener('keydown', event => {
 document.addEventListener('keydown', event => {
   // Main intercepts native shortcuts (including guest focus) and prevents their
   // keydown. This handles shell-only dispatch without handling that event twice.
-  if (event.defaultPrevented || event.repeat || event.isComposing || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
-  const shortcuts: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden' }
+  if (!state || event.defaultPrevented || event.repeat || event.isComposing) return
+  if (event.key === 'Escape' && state.chrome.zen && !document.querySelector('dialog[open], .popup-menu:popover-open')) {
+    event.preventDefault()
+    if (inlineFinding) closeInlineNote()
+    else if (zenFindingsOpen) showZenFindings(false)
+    else toggleChrome('zen')
+    return
+  }
+  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return
+  const shortcuts: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen' }
   const key = shortcuts[event.key.toLowerCase()]
-  if (!key || !state) return
+  if (!key) return
   event.preventDefault()
   toggleChrome(key)
 })
@@ -786,6 +819,7 @@ $('archive-all-sent').addEventListener('click', () => archive())
 $('export').addEventListener('click', () => send('export'))
 $('copy-agent').addEventListener('click', () => send('copy'))
 $('copy-agent-collapsed').addEventListener('click', () => send('copy'))
+$('zen-copy').addEventListener('click', () => send('copy'))
 $('copy-path').addEventListener('click', () => act(async () => { await api.copyExportPath(); status('Export path copied.') }))
 $('screenshot-full').addEventListener('error', () => status('Could not load the full-size screenshot.', true))
 void run(async () => {

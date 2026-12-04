@@ -56,6 +56,7 @@ export interface ChromeState {
   sidebarHidden: boolean
   topBarHidden: boolean
   toolbarsHidden: boolean
+  zen: boolean
 }
 export interface AppState {
   revision: number

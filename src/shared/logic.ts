@@ -151,6 +151,6 @@ export function renderMarkdown(findings: Finding[], preparedAt: string, screensh
 export function initialState(): AppState {
   return {
     revision: 0, panes: [], findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
-    chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false }
+    chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false }
   }
 }

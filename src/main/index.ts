@@ -24,7 +24,7 @@ interface GuestAttachment {
   reject(error: Error): void
 }
 const attachments = new Map<number, GuestAttachment>()
-const chromeKeys: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden' }
+const chromeKeys: Record<string, keyof ChromeState> = { f: 'sidebarHidden', t: 'topBarHidden', b: 'toolbarsHidden', enter: 'zen' }
 let operations = Promise.resolve<unknown>(undefined)
 
 function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -225,6 +225,7 @@ async function createWindow(): Promise<void> {
       contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true
     }
   })
+  if (process.platform === 'darwin') window.setWindowButtonVisibility(!state.chrome.zen)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   bindChromeShortcuts(window.webContents)
   window.webContents.on('will-navigate', event => event.preventDefault())
@@ -306,7 +307,11 @@ async function start(): Promise<void> {
     }
     return persist({ ...state, panes: panesSchema.parse(value) })
   })
-  handle('review:chrome', async value => persist({ ...state, chrome: chromeSchema.parse(value) }))
+  handle('review:chrome', async value => {
+    const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
+    if (process.platform === 'darwin') window.setWindowButtonVisibility(!next.chrome.zen)
+    return next
+  })
   handle('review:associate', async (paneId, guestId) => {
     const pane = state.panes.find(pane => pane.id === paneId)
     const guest = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined

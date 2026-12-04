@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { buildSelector, cssEscape, defaultSensitivePaths, findingsToSend, initialState, isSensitive, matchesFinding, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName } from '../src/shared/logic'
 import { roleColours, type ElementFinding, type GeneralFinding, type Pane } from '../src/shared/model'
-import { panesSchema, stateSchema } from '../src/shared/schema'
+import { chromeSchema, panesSchema, stateSchema } from '../src/shared/schema'
 
 const finding: ElementFinding = {
   kind: 'element', id: 'test', paneId: 'admin', role: 'Admin', url: 'http://localhost/settings', title: 'Settings',
@@ -109,6 +109,37 @@ describe('role colours', () => {
   })
 })
 
+describe('zen chrome state', () => {
+  test('starts outside zen and migrates state without chrome', () => {
+    const expected = { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false }
+    expect(initialState().chrome).toEqual(expected)
+    const { chrome: _chrome, ...legacy } = initialState()
+    expect(stateSchema.parse(legacy).chrome).toEqual(expected)
+  })
+
+  test('migrates missing zen without changing existing chrome preferences', () => {
+    const chrome = { sidebarHidden: true, topBarHidden: false, toolbarsHidden: true }
+    expect(chromeSchema.parse(chrome)).toEqual({ ...chrome, zen: false })
+    expect(stateSchema.parse({ ...initialState(), chrome }).chrome).toEqual({ ...chrome, zen: false })
+  })
+
+  test('round-trips zen on and off independently of other chrome preferences', () => {
+    for (const zen of [true, false]) {
+      const state = { ...initialState(), chrome: { sidebarHidden: false, topBarHidden: true, toolbarsHidden: false, zen } }
+      expect(chromeSchema.parse(state.chrome)).toEqual(state.chrome)
+      expect(stateSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
+    }
+  })
+
+  test('rejects non-boolean zen values at chrome and stored-state boundaries', () => {
+    for (const zen of [null, 'true', 'false', 0, 1, [], {}]) {
+      const chrome = { ...initialState().chrome, zen }
+      expect(() => chromeSchema.parse(chrome)).toThrow()
+      expect(() => stateSchema.parse({ ...initialState(), chrome })).toThrow()
+    }
+  })
+})
+
 describe('slice two export and migration', () => {
   const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: 'current context', colour: roleColours[0] }
   const general: GeneralFinding = { kind: 'general', id: 'general', note: 'General observation', timestamp: finding.timestamp }
@@ -124,7 +155,7 @@ describe('slice two export and migration', () => {
     expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', hidden: false, width: 'fill', context: '', colour: roleColours[0] })
     expect(state.findings[0]).toMatchObject({ kind: 'element', exportedAt, paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
     expect(state.findings[0].archivedAt).toBeUndefined()
-    expect(state.chrome).toEqual({ sidebarHidden: false, topBarHidden: false, toolbarsHidden: false })
+    expect(state.chrome).toEqual({ sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false })
   })
 
   test('round-trips general notes without page data and writes absolute screenshot paths', () => {

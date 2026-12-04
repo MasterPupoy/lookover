@@ -20,6 +20,7 @@
     <div id="app-menu" class="popup-menu" popover>
       <button id="sensitive">Sensitive paths</button>
       <button id="toggle-topbar" title="Cmd/Ctrl+Shift+T">Hide top bar</button>
+      <button id="toggle-zen" title="Cmd/Ctrl+Shift+Enter">Enter zen</button>
     </div>
   </header>
   <button id="restore-topbar" aria-label="Show top bar" title="Show top bar · Cmd/Ctrl+Shift+T" hidden>Show top bar</button>
@@ -48,6 +49,12 @@
       <button id="copy-agent-collapsed" class="primary" aria-label="Copy for agent (0)" disabled>⧉</button>
     </aside>
   </main>
+  <aside id="zen-findings" aria-label="Zen findings and view controls" hidden>
+    <span id="zen-status" role="status" class="hint" hidden></span>
+    <button id="zen-open-findings" aria-controls="findings-sidebar" aria-expanded="false">Open findings <span id="zen-count" class="count" title="Active, not sent yet">0</span></button>
+    <button id="zen-copy" class="primary" disabled>Copy for agent (0)</button>
+    <button id="exit-zen" title="Escape or Cmd/Ctrl+Shift+Enter">Exit zen</button>
+  </aside>
   <dialog id="pane-dialog" aria-labelledby="pane-heading"><form id="pane-form">
     <h2 id="pane-heading">Add pane</h2>
     <label>Role label<input id="pane-label" required maxlength="120" placeholder="e.g. Admin"></label>

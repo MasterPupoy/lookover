@@ -109,6 +109,14 @@ textarea { resize: vertical; width: 100%; }
 .inline-note .actions { margin-top: 8px; gap: 6px; }
 .inline-note .actions button { padding: 3px 6px; font-size: 11px; }
 #inline-note-error { font-size: 12px; color: #ffbcac; margin: 0; }
+body.zen main { padding: 0; }
+body.zen .pane:not(.minimized) { position: relative; border-radius: 0; }
+body.zen .pane-toolbar.zen-pill { position: absolute; z-index: 1; display: flex; top: 8px; right: 8px; padding: 3px 6px; border: 1px solid var(--role-colour); border-radius: 20px; background: #1b2533; max-width: calc(100% - 16px); }
+body.zen .pane-toolbar .pane-context, body.zen .pane-toolbar .nav-icon, body.zen .pane-toolbar .page-url, body.zen .pane-toolbar select { display: none; }
+body.zen .menu-forward, body.zen .menu-small-navigation { display: block; }
+body.zen #findings-sidebar { position: fixed; z-index: 3; width: 300px; top: 8px; bottom: 54px; right: 8px; box-shadow: 0 5px 18px #0006; }
+#zen-findings { position: fixed; z-index: 3; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 5px; background: #1b2533; border: 1px solid #526079; border-radius: 8px; }
+#zen-status { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; color: #ffbcac; }
 @container (max-width: 520px) {
   .pane-context, .pane-forward { display: none; }
   .menu-forward { display: block; }
