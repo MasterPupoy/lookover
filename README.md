@@ -71,7 +71,7 @@ bun run dist --mac --arm64
 bun run dist --mac --arm64 --x64
 ```
 
-`out/` and `dist/` are ignored. `electron-builder.yml` owns platform targets, icon conversion, ad-hoc signing and the output allowlist. Production dependencies (currently Zod) are packaged with the app; build/test tooling is not. The original 1024px icon is `build/icon.png`.
+`out/` and `dist/` are ignored. `electron-builder.yml` owns platform targets, icon paths, ad-hoc signing and the output allowlist. Production dependencies (currently Zod) are packaged with the app; build/test tooling is not. The app uses the [L of tiles icon](docs/design/app-icon/README.md#adopting-it). To regenerate its platform assets from the SVG sources, run `sh build/generate-icons.sh`.
 
 ## Release process
 

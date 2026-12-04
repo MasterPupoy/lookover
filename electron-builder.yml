@@ -17,7 +17,7 @@ mac:
   notarize: false
   target: [dmg, zip]
 win:
-  icon: build/icon.png
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -28,7 +28,7 @@ nsis:
 portable:
   artifactName: '${name}-${version}-windows-${arch}-portable.${ext}'
 linux:
-  icon: build/icon.png
+  icon: build/icons
   category: Development
   maintainer: Odelon Jhey Pacalso
   target:

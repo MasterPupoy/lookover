@@ -9,6 +9,7 @@ import { batchIdsSchema, chromeSchema, panesSchema, parseTiling, pathsSchema, se
 import { addTile, retainTiles } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
 import { productName } from '../../package.json'
+import windowIcon from '../../build/icons/256x256.png?asset'
 
 app.setName(productName)
 const customData = process.env.REVIEW_USER_DATA
@@ -270,6 +271,7 @@ async function createWindow(): Promise<void> {
   window = new BrowserWindow({
     width: 1540, height: 1000, minWidth: 900, minHeight: 620, title: productName,
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : {}),
+    ...(process.platform === 'linux' || (process.platform === 'win32' && !app.isPackaged) ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true
