@@ -141,13 +141,15 @@ Operator decisions, verbatim:
 
 > scenarios is a "usecase" of the subdirs or workspace right.we don't bake in scenarios perse
 
-The [workspace design](../design/workspaces/) is the visual reference. Existing panes and findings become **My workspace** without changing the panes' sessions. Workspaces save their panes, context, URLs, split layout and parked panes. Nested folders organise workspaces; the switcher and temporary Library make them reachable by mouse, with Space also opening the switcher in opt-in workspace mode.
+The [workspace design](../design/workspaces/) is the visual reference. Existing panes and findings become **My workspace** without changing the panes' sessions. Workspaces save their panes, context, URLs, bookmarks, split layout and parked panes. Nested folders organise workspaces. Click the workspace name to open the switcher and Library, or press Space in opt-in workspace mode.
 
 Switching parks live panes. Up to 16 panes can stay live across all workspaces; nothing sleeps automatically to make room. Explicit sleep keeps pane setup, URL and login but loses the live page state. Duplicating a workspace or folder copies pane setup and layout, sharing each source pane's existing browser partition, but copies no findings. Ordinary new panes still get independent partitions; link-opened and shared-login copies still use their source partition. Neither deletion nor sleep clears browser site data.
 
-Folder overviews list their workspaces with pane and active/unsent findings counts. The findings rail and its existing Copy for agent and Export batch actions scope to the workspace or folder. Deleting a workspace removes its panes and setup and archives its findings in the folder's archived view (or the Library-wide archived view for a root workspace); site data and existing exports remain untouched.
+Folder overviews list their workspaces with pane and active/unsent findings counts. The findings rail and its existing Copy for agent and Export batch actions scope to the workspace or folder. Deleting a workspace removes its pane setup and saved links and closes its running panes. Keep its notes and screenshots under **Unfiled notes**, or permanently delete them. Site data and existing exports remain untouched.
 
 Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model. Workspace file import/export and its management-menu item, the app icon, agent access, and named/shared or per-role login management are out of scope. Agent access is next; credential/login management comes last.
+
+Status: implemented. See [local use](../local-use.md#workspaces-and-folders) and the [capability checklist](../capabilities.md#workspaces-and-folders) for operation and automated proof.
 
 ## Backlog (not scheduled)
 

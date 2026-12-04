@@ -3,11 +3,12 @@
 A small desktop workspace for reviewing live web pages with coding agents.
 
 - Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own persistent login session.
+- Keep pane layouts, bookmarks and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
-- Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for an agent.
+- Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
 - Resize tiles, park panes offscreen without reloading, and maximise a pane without losing the layout behind it.
 - Use zen mode for more page space while keeping Pick and findings actions within reach. App-wide keyboard shortcuts are optional and off by default.
-- Enable Workspace mode separately to arrange live panes with vim-style keys. Cmd/Ctrl+J (rebindable) or F6 enters; `?` opens the key map, `g` jumps to a pane, and Esc returns to the page. Element picking by letter is another opt-in.
+- Enable Workspace mode separately to arrange live panes with vim-style keys. Cmd/Ctrl+J (rebindable) or F6 enters; Space opens the workspace switcher, `?` opens the key map, `g` jumps to a pane, and Esc returns to the page. Element picking by letter is another opt-in.
 
 ![Two role sessions and screenshot findings in the synthetic review fixture](docs/screenshot.png)
 
@@ -30,7 +31,7 @@ These builds have **no trusted publisher signature or macOS notarization**. Down
 - **Windows:** on SmartScreen choose **More info → Run anyway** if you trust the download.
 - **Linux:** run `chmod +x ./<download>.AppImage`, then execute it. AppImages may require your distribution's FUSE compatibility package. Alternatively install the Debian package with `sudo apt install ./<download>.deb`. Do not disable Chromium's sandbox to work around an unsupported host.
 
-Choose **+ Pane**, enter a role label and a web app URL, then sign in inside that pane. Add another pane for a separate login. A link opened in a new pane deliberately shares the source pane's login. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for shortcuts, filtering and storage details.
+Choose **+ Pane**, enter a role label and a web app URL, then sign in inside that pane. Add another pane for a separate login. Link-opened panes and duplicated workspace panes share their source pane's login. Click the workspace name to switch or open the Library. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for workspaces, shortcuts and storage.
 
 ## Data and privacy
 
@@ -44,7 +45,7 @@ Data stays on your computer: pane settings, browser sessions, `state.json`, `cap
 
 The app has **no telemetry and makes no network calls of its own**; the web pages you open make their normal requests. It has no cloud account, built-in agent or automatic updater. Guests have no Node integration. Browser permissions are denied. Sign in directly on the target page; never put credentials in a URL or pane context.
 
-Sensitive paths skip screenshots and element text/attributes by default, including login, MFA and recovery pages. Other captures and copied/exported content can still contain private application data: review it before sharing. Removing a pane does not erase its browser session; deleting a finding does not delete previous exports. To erase everything, quit the app and remove its data directory.
+Sensitive paths skip screenshots and element text/attributes by default, including login, MFA and recovery pages. Other captures and copied/exported content can still contain private application data: review it before sharing. Removing a pane or workspace does not erase its browser session. Deleting a finding does not delete previous exports. To erase everything, quit the app and remove its data directory.
 
 For disposable development or packaged-app runs, set `REVIEW_USER_DATA` to an absolute temporary directory. Never share one directory between running instances. This is a clean product-name cutover; existing development data under the old app name is not moved automatically.
 
