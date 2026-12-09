@@ -12,6 +12,7 @@ const api: ReviewAPI = {
   recordWorkspaceChord: active => ipcRenderer.invoke('review:record-workspace-chord', active),
   associateGuest: (paneId, guestId) => ipcRenderer.invoke('review:associate', paneId, guestId),
   answerHttpAuth: (id, username, password) => ipcRenderer.send('review:answer-http-auth', id, username, password),
+  navigatePane: (paneId, guestId, url) => ipcRenderer.invoke('review:navigate-pane', paneId, guestId, url),
   openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),
   capture: (paneId, guestId, selection) => ipcRenderer.invoke('review:capture', paneId, guestId, selection),

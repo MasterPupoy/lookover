@@ -142,6 +142,32 @@ function guestForPane(paneId: string): Electron.WebContents | undefined {
   }
 }
 
+function associateGuest(paneId: unknown, guestId: unknown): Electron.WebContents {
+  const pane = livePane(paneId)
+  const guest = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
+  const attachment = guest ? attachments.get(guest.id) : undefined
+  if (!pane || !guest || !attachment || guest.session !== session.fromPartition(`persist:${pane.session}`) ||
+    (guests.has(guest.id) && guests.get(guest.id) !== pane.id) ||
+    [...guests].some(([id, mappedPane]) => id !== guest.id && mappedPane === pane.id))
+    throw new Error('Guest does not belong to this pane.')
+  guests.set(guest.id, pane.id)
+  attachment.resolve(pane.id)
+  return guest
+}
+
+function loadGuestPage(guest: Electron.WebContents, url: string): void {
+  const guestId = guest.id
+  // Electron logs rejected WebviewTag.loadURL calls in its internal IPC
+  // handler even if the renderer catches the rejection.
+  void guest.loadURL(url).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ERR_ABORTED' || error.errno === -3 || guest.isDestroyed()) return
+    const pane = state.panes.find(item => item.id === guests.get(guestId))
+    if (!pane) return
+    const code = error.code && /^ERR_[A-Z0-9_]+$/.test(error.code) ? `: ${error.code}` : ''
+    notify({ kind: 'notice', message: `Could not load ${pane.label}${code}` })
+  })
+}
+
 function currentSafeUrl(paneId: string): string | undefined {
   const guest = guestForPane(paneId)
   if (!guest || guest.isDestroyed()) return undefined
@@ -236,7 +262,7 @@ async function openLink(rawPaneId: unknown, rawUrl: unknown, rawAction: unknown)
   if (action === 'here') {
     const guest = guestForPane(source.id)
     if (!guest) throw new Error('Source page is no longer available.')
-    await guest.loadURL(url)
+    loadGuestPage(guest, url)
     return state
   }
   requirePaneBudget(livePaneCount(state.workspaces, state.liveWorkspaceIds) + 1)
@@ -613,16 +639,10 @@ async function start(): Promise<void> {
     if (typeof active !== 'boolean') throw new Error('Invalid chord recording state.')
     recordingChord = active
   })
-  handle('review:associate', async (paneId, guestId) => {
-    const pane = livePane(paneId)
-    const guest = typeof guestId === 'number' ? webContents.fromId(guestId) : undefined
-    const attachment = guest ? attachments.get(guest.id) : undefined
-    if (!pane || !guest || !attachment || guest.session !== session.fromPartition(`persist:${pane.session}`) ||
-      (guests.has(guest.id) && guests.get(guest.id) !== pane.id) ||
-      [...guests].some(([id, mappedPane]) => id !== guest.id && mappedPane === pane.id))
-      throw new Error('Guest does not belong to this pane.')
-    guests.set(guest.id, pane.id)
-    attachment.resolve(pane.id)
+  handle('review:associate', async (paneId, guestId) => { associateGuest(paneId, guestId) })
+  handle('review:navigate-pane', async (paneId, guestId, url) => {
+    const target = pageUrl(text(url, 8192))
+    loadGuestPage(associateGuest(paneId, guestId), target)
   })
   handle('review:open-link', openLink)
   handle('review:sensitive', async value => {

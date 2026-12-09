@@ -22,8 +22,10 @@ const authToken = Buffer.from(`${authUser}:${authPassword}`).toString('base64')
 const authSecrets = [authPassword, wrongAuthPassword, authToken, Buffer.from(`${authUser}:${wrongAuthPassword}`).toString('base64')]
   .flatMap(value => [Buffer.from(value), Buffer.from(value, 'utf16le')])
 let authChallenges = 0
+let slowNavigationRequests = 0
 const server = createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://app.example.test')
+  if (url.pathname === '/waiting') { slowNavigationRequests++; return }
   const isProtected = url.pathname === '/protected'
   if (isProtected && request.headers.authorization !== `Basic ${authToken}`) {
     authChallenges++
@@ -64,7 +66,7 @@ let application: ElectronApplication | undefined
 let page!: Page
 async function launch(data = userData, networkLog?: string): Promise<void> {
   application = await _electron.launch({
-    args: [resolve('out/main/index.js'), '--host-resolver-rules=MAP app.example.test 127.0.0.1', '--no-proxy-server',
+    args: [resolve('out/main/index.js'), '--host-resolver-rules=MAP app.example.test 127.0.0.1, MAP missing.example.invalid ~NOTFOUND', '--no-proxy-server',
       ...(networkLog ? [`--log-net-log=${networkLog}`] : [])],
     // The Playwright Electron loader disables Chromium background networking.
     // Use the stock binary directly for the launch whose requests we audit.
@@ -1531,13 +1533,47 @@ async function proveHttpAuth(): Promise<void> {
   console.log('PASS HTTP auth credentials are absent from findings, user data and app output')
 }
 
+async function proveGuestLoadFailure(): Promise<void> {
+  await launch(join(userData, 'load-failure'))
+  const output: string[] = []
+  const child = application!.process()
+  child.stdout?.on('data', chunk => output.push(String(chunk)))
+  child.stderr?.on('data', chunk => output.push(String(chunk)))
+  page.on('console', message => { if (message.type() === 'error') output.push(message.text()) })
+  page.on('pageerror', error => output.push(`Uncaught (in promise): ${error.message}`))
+  await addPaneAt('Unreachable fixture', base)
+  await page.waitForFunction(() => !!document.querySelector('.pane .pick:enabled'))
+  const [id] = await guestIds()
+  const input = page.getByRole('textbox', { name: 'Page URL', exact: true })
+  const navigate = async (url: string) => {
+    await input.fill(url)
+    await input.press('Enter')
+  }
+  await navigate('http://missing.example.invalid/')
+  await page.waitForFunction(() => document.querySelector('#status')?.textContent ===
+    'Could not load Unreachable fixture: ERR_NAME_NOT_RESOLVED')
+  const beforeSlow = slowNavigationRequests
+  await navigate(`${base}/waiting`)
+  const deadline = Date.now() + 3000
+  while (slowNavigationRequests === beforeSlow && Date.now() < deadline) await delay(20)
+  assert(slowNavigationRequests > beforeSlow, 'The superseded request did not start.')
+  await navigate(base)
+  await waitRole(id, 'anonymous')
+  assert.doesNotMatch((await page.locator('#status').textContent())!, /ERR_ABORTED/)
+  await application!.close(); application = undefined
+  assert.doesNotMatch(output.join(''), /GUEST_VIEW_MANAGER_CALL|UnhandledPromiseRejection|Uncaught \(in promise\)/)
+  console.log('PASS guest load failure names its pane; aborted loads and IPC logs stay quiet')
+}
+
 try {
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
   const onlyHttpAuth = process.argv.includes('--http-auth')
-  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveExistingFixture()
-  if (!onlyWorkspaces && !onlyAgents) await proveHttpAuth()
-  if (!onlyHttpAuth && (!onlyAgents || onlyWorkspaces)) {
+  const onlyLoadFailure = process.argv.includes('--load-failure')
+  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await proveExistingFixture()
+  if (!onlyWorkspaces && !onlyAgents && !onlyLoadFailure) await proveHttpAuth()
+  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveGuestLoadFailure()
+  if (!onlyHttpAuth && !onlyLoadFailure && (!onlyAgents || onlyWorkspaces)) {
     const workspacesData = join(userData, 'workspace-library')
     await launch(workspacesData)
     await proveWorkspaces({
@@ -1550,7 +1586,7 @@ try {
     })
     await application!.close(); application = undefined
   }
-  if (!onlyHttpAuth && (!onlyWorkspaces || onlyAgents)) {
+  if (!onlyHttpAuth && !onlyLoadFailure && (!onlyWorkspaces || onlyAgents)) {
     const agentData = join(userData, 'agent-access')
     await launch(agentData)
     await proveAgents({

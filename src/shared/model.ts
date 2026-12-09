@@ -140,6 +140,7 @@ export interface ReviewAPI {
   recordWorkspaceChord(active: boolean): Promise<void>
   associateGuest(paneId: string, guestId: number): Promise<void>
   answerHttpAuth(id: string, username?: string, password?: string): void
+  navigatePane(paneId: string, guestId: number, url: string): Promise<void>
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
   capture(paneId: string, guestId: number, selection: Selection): Promise<AppState>

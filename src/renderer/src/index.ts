@@ -187,14 +187,16 @@ function changeLibrary(command: WorkspaceCommand): Promise<AppState> {
   actions = operation.then(() => undefined, () => undefined)
   return operation
 }
+async function navigatePane(id: string, url: string): Promise<void> {
+  const view = views.get(id)
+  if (!view || !state.panes.some(pane => pane.id === id)) throw new Error('This pane is no longer available.')
+  await api.navigatePane(id, view.webview.getWebContentsId(), url)
+}
+
 function openSavedLink(url: string, paneId = state.tiling.current ?? undefined): void {
   if (!paneId) return
   goTo(paneId)
-  act(async () => {
-    const view = views.get(paneId)
-    if (!view || !state.panes.some(pane => pane.id === paneId)) throw new Error('This pane is no longer available.')
-    await view.webview.loadURL(pageUrl(url))
-  })
+  act(() => navigatePane(paneId, pageUrl(url)))
 }
 const library = createLibrary({
   getState: () => state,
@@ -569,7 +571,7 @@ function createPane(pane: Pane): PaneView {
   webview.addEventListener('focus', () => setCurrent(pane.id))
   toolbar.addEventListener('submit', event => {
     event.preventDefault()
-    void run(async () => { await webview.loadURL(pageUrl(url.value)) })
+    void run(() => navigatePane(pane.id, pageUrl(url.value)))
   })
   webview.setAttribute('partition', `persist:${pane.session}`)
   webview.setAttribute('preload', guestPreload)
@@ -1581,12 +1583,12 @@ function openUrl(id: string): void {
 }
 $('workspace-url-form').addEventListener('submit', event => {
   event.preventDefault()
-  const view = urlPane ? views.get(urlPane) : undefined
-  if (!view) { urlDialog.close(); return }
+  const id = urlPane
+  if (!id) { urlDialog.close(); return }
   void run(async () => {
     const url = pageUrl(urlInput.value)
     urlDialog.close()
-    await view.webview.loadURL(url)
+    await navigatePane(id, url)
   })
 })
 
@@ -1747,8 +1749,8 @@ $('pane-form').addEventListener('submit', event => {
       : addTile(state.tiling, bounds, id)
     applyState(await api.savePanes(previous ? state.panes.map(item => item.id === id ? pane : item) : [...state.panes, pane], state.revision, tiling))
     $<HTMLDialogElement>('pane-dialog').close()
-    if (previous && previous.startUrl !== startUrl) await views.get(id)!.webview.loadURL(startUrl)
     status('Pane saved. Links opened from this pane share its session; independently added panes stay isolated.')
+    if (previous && previous.startUrl !== startUrl) await navigatePane(id, startUrl)
   })
 })
 $<HTMLFormElement>('note-form').addEventListener('submit', event => saveNote(event, 'note'))
