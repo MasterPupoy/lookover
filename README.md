@@ -101,8 +101,10 @@ bun run dist --mac --arm64 --x64
 ## Release process
 
 1. Bump `version` in `package.json` and run `bun install` to refresh `bun.lock`.
-2. Run the checks above and commit the version change on `main`.
-3. Create `git tag vX.Y.Z` matching that version, then `git push origin main` and `git push origin vX.Y.Z`.
+2. In [CHANGELOG.md](CHANGELOG.md), move the **Unreleased** entries under a new `X.Y.Z` heading with today's date and update the compare links.
+3. Run the checks above and commit `chore: release X.Y.Z` on `main`.
+4. Create the annotated tag with `git tag -a vX.Y.Z -m "Lookover X.Y.Z"`, then `git push origin main` and `git push origin vX.Y.Z`.
+5. When the release has all eight assets, replace its generated notes with the version's changelog entry: `gh release edit vX.Y.Z --notes-file <entry.md>`.
 
 CI checks pushes to `main` and pull requests on Ubuntu. A `v*` tag first verifies the package version, then packages macOS arm64/x64, Windows x64 and Linux x64. Only after every build succeeds does one final job create a GitHub Release with all installers/archives and generated notes. No signing credentials are required. Signing/notarization, auto-update and CI end-to-end tests are intentionally out of scope.
 
