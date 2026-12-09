@@ -1,6 +1,6 @@
 # Tiling and keyboard-driven workspace mode
 
-Design exploration for problem 1 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a PNG plus a static HTML mockup at 1512×920 (laptop screens at 1366×768). The mockups are a visual reference: copy sizes, spacing and colours, not the markup.
+Design exploration for problem 1 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a static HTML mockup at 1512×920 (laptop screens at 1366×768). The mockups are a visual reference: copy sizes, spacing and colours, not the markup.
 
 ## Recommendation in short
 

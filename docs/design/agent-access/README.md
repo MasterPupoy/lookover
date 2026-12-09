@@ -1,6 +1,6 @@
 # Agent access to findings, with an audit trail
 
-Design exploration for problem 4 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a PNG plus a static HTML mockup at 1512×920 (laptop: 1366×768).
+Design exploration for problem 4 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a static HTML mockup at 1512×920 (laptop: 1366×768).
 
 ## Recommendation in short
 

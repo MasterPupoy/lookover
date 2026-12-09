@@ -1,6 +1,6 @@
 # Import and export
 
-Design exploration for problem 3 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a PNG plus a static HTML mockup at 1512×920 (laptop: 1366×768). It builds on [workspaces](../workspaces/).
+Design exploration for problem 3 of the [backlog brief](../backlog-brief.md). Nothing here is built. Each screen is a static HTML mockup at 1512×920 (laptop: 1366×768). It builds on [workspaces](../workspaces/).
 
 ## Recommendation in short
 

@@ -88,7 +88,7 @@ Maximize screen space for opening several browsers, reviewing, adding notes and 
 
 Today the guest pages get about half the window. Target, measured as the summed guest-page area over the window content area at 1440×900 with two Fill panes: at least 0.68 with the findings rail open, at least 0.83 with it collapsed.
 
-Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-picking`, `c-zen`, each `.png` + static `.html`). Reference only: no markup copied into the renderer; page content inside the mocked panes is a stand-in. Where the mockups and this text disagree, this text wins. Existing colours stay.
+Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-picking`, `c-zen`, each a static `.html`). Reference only: no markup copied into the renderer; page content inside the mocked panes is a stand-in. Where the mockups and this text disagree, this text wins. Existing colours stay.
 
 **Part 1, rearrange only:**
 

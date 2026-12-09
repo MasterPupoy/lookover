@@ -9,9 +9,9 @@ Response to [backlog-brief.md](backlog-brief.md). Design exploration only: nothi
 | 3. Import and export | [sharing/](sharing/) | 8 screens, flow, options, test plan |
 | 4. Agent access with an audit trail | [agent-access/](agent-access/) | 9 screens, flow, options, test plan |
 | Research on established apps | [research/](research/) | How about 30 tools handle the same five problems, with sources |
-| 5. App icon and identity | [app-icon/](app-icon/) | Master SVG and PNG, 16/32/48, one-colour, wordmarks, social preview, concept note with alternatives |
+| 5. App icon and identity | [app-icon/](app-icon/) | Master SVG, 16/32/48, one-colour, wordmarks, social preview, concept note with alternatives |
 
-Each screen is `NN-name.png` plus `NN-name.html`, the same format as [compact-layout/](compact-layout/): 1512×920, or 1366×768 for the laptop case. The mockups are a visual reference; page content inside panes is a stand-in and all data is made up (`app.example.test`, `*.example.test`).
+Each screen is a static `NN-name.html` mockup, the same format as [compact-layout/](compact-layout/): 1512×920, or 1366×768 for the laptop case. The mockups are a visual reference; page content inside panes is a stand-in and all data is made up (`app.example.test`, `*.example.test`).
 
 ## Decisions that cut across the problems
 

@@ -2,8 +2,6 @@
 
 Design work for problem 5 of the [backlog brief](../backlog-brief.md). The design brief originally recommended **Side by side, one marked**. The operator chose **Tiles forming an L** for the app icon.
 
-![Review sheet: the original recommendation and two alternatives at 180, 64, 48, 32 and 16px on light and dark](review-sheet.png)
-
 ## Original recommendation: side by side, one marked
 
 Two panes stand side by side in two role colours, blue and orange: the same page seen through two logins. Each shows the same element in the same place. On the right pane that element is outlined, the way Pick outlines it, and a note bubble is attached to its corner. That is the product in one picture: look over two versions of a page, mark what differs.
@@ -16,14 +14,15 @@ Two panes stand side by side in two role colours, blue and orange: the same page
 
 | File | Use |
 | --- | --- |
-| `icon.svg`, `icon.png` (1024×1024) | Master. Rounded square 824×824 centred on a 1024 canvas with a 100px margin, corner radius 185. |
-| `icon-square.svg/.png` (1024×1024), `macos-layers/background.svg`, `macos-layers/foreground.svg` | The same design on a full square canvas with no rounded corners, and split into a background and a foreground layer. This is the form Apple now asks for: the system applies the corner mask and the glass effects itself. Use these if the macOS icon is built with Icon Composer. |
-| `icon-48.svg/.png`, `icon-32.svg/.png`, `icon-16.svg/.png` | Hand-tuned small sizes, drawn on the pixel grid with fewer details. 48 keeps the outline and bubble; 32 drops the page details; 16 is two bars and a dot and fills the whole square, because a margin wastes pixels at that size. |
-| `icon-mono.svg`, `icon-mono-32.png`, `icon-mono-16.png` | One colour, transparent background, for a tray or menu-bar icon and a favicon. Black in the file; use it as a template image or recolour it. |
-| `wordmark-on-light.svg/.png`, `wordmark-on-dark.svg/.png` | Icon plus "Lookover" for the README. The two o's take the two pane colours. Letters are outlines, so no font is needed. |
-| `social-preview.png` (1280×640), `social-preview.svg` | GitHub repository social preview. |
+| `icon.svg` (1024×1024) | Master. Rounded square 824×824 centred on a 1024 canvas with a 100px margin, corner radius 185. |
+| `icon-square.svg` (1024×1024), `macos-layers/background.svg`, `macos-layers/foreground.svg` | The same design on a full square canvas with no rounded corners, and split into a background and a foreground layer. This is the form Apple now asks for: the system applies the corner mask and the glass effects itself. Use these if the macOS icon is built with Icon Composer. |
+| `icon-48.svg`, `icon-32.svg`, `icon-16.svg` | Hand-tuned small sizes, drawn on the pixel grid with fewer details. 48 keeps the outline and bubble; 32 drops the page details; 16 is two bars and a dot and fills the whole square, because a margin wastes pixels at that size. |
+| `icon-mono.svg` | One colour, transparent background, for a tray or menu-bar icon and a favicon. Black in the file; use it as a template image or recolour it. |
+| `wordmark-on-light.svg`, `wordmark-on-dark.svg` | Icon plus "Lookover" for the README. The two o's take the two pane colours. Letters are outlines, so no font is needed. |
+| `social-preview.svg` (1280×640) | GitHub repository social preview. |
 | `alternatives/` | The L of tiles and two-o concepts. The app's L of tiles is based on [`alt-b-tiles-l.svg`](alternatives/alt-b-tiles-l.svg). |
-| `review-sheet.png` | All three concepts at several sizes, on light and dark, with enlarged views of the 32 and 16px versions and the one-colour variant. |
+
+The repository keeps these concepts as SVG only. Render a bitmap with `rsvg-convert` when one is needed.
 
 ## Alternatives considered
 
