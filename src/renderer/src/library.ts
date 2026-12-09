@@ -9,12 +9,13 @@ import './library.css'
 type LibraryOptions = {
   getState: () => AppState
   change: (command: WorkspaceCommand) => Promise<AppState>
-  status: (message: string) => void
+  status: (message: string, error?: boolean) => void
   beforeOpen: () => void
   showFindings: (scope: FindingScope) => void
   currentUrl: () => string | undefined
   openLink: (link: SavedLink, paneId?: string) => void
   openInfoLink: (url: string) => void
+  openNavigator: () => void
   tags: TagUI
 }
 
@@ -118,8 +119,10 @@ export function createLibrary(options: LibraryOptions): {
   refresh(): void
   isOpen(): boolean
   showBudget(): void
+  openWorkspace(id: string, afterOpen?: () => void): void
+  showInfo(id: string): void
 } {
-  const { getState, change, beforeOpen, showFindings, currentUrl, openLink, openInfoLink, tags } = options
+  const { getState, change, beforeOpen, showFindings, currentUrl, openLink, openInfoLink, openNavigator, tags } = options
   const surfaces: Surface[] = []
   const collapsed = new Set<string>()
   let busy = false
@@ -219,7 +222,8 @@ export function createLibrary(options: LibraryOptions): {
     showFindings(scope)
   }
 
-  function openWorkspace(surface: Surface, workspace: Workspace, afterOpen?: () => void): void {
+  // Without a surface (opened from the Navigator), failures go to the status line.
+  function openWorkspace(surface: Surface | undefined, workspace: Workspace, afterOpen?: () => void): void {
     if (busy) return
     const state = getState()
     const finish = (): void => {
@@ -229,10 +233,12 @@ export function createLibrary(options: LibraryOptions): {
     if (state.activeWorkspaceId === workspace.id) { finish(); return }
     const live = liveWorkspaces(state)
     if (!state.liveWorkspaceIds.includes(workspace.id) && paneCount(live) + workspace.panes.length > LIVE_PANE_LIMIT) {
+      if (!surface) beforeOpen()
       budget(workspace, finish)
       return
     }
-    void submit(surface, { kind: 'open', id: workspace.id }, finish)
+    if (surface) void submit(surface, { kind: 'open', id: workspace.id }, finish)
+    else change({ kind: 'open', id: workspace.id }).then(finish, error => options.status(error instanceof Error ? error.message : 'The workspace change failed.', true))
   }
 
   function openBookmark(surface: Surface, workspace: Workspace, link: SavedLink): void {
@@ -310,7 +316,8 @@ export function createLibrary(options: LibraryOptions): {
       el('span', 'lo-ws-muted', '↑ ↓ Choose · Enter Open · Esc Close'),
       button('Info…', () => showInfo(getState().activeWorkspaceId)),
       button('Sessions…', () => showSessions(getState().activeWorkspaceId)),
-      button('Open Library', openLibrary))
+      button('Open Library', openLibrary),
+      button('Navigator', () => { dismissAll(); openNavigator() }))
     let entries: Array<{ button: HTMLElement; result: Result }> = []
     let selected = 0
     function select(index: number, scroll = false): void {
@@ -1126,5 +1133,8 @@ export function createLibrary(options: LibraryOptions): {
     if (busy || top()?.dialog.id === 'workspace-budget') return
     if (!top()) beforeOpen()
     budget()
-  } }
+  }, openWorkspace(id: string, afterOpen?: () => void) {
+    const workspace = getState().workspaces.find(item => item.id === id)
+    if (workspace) openWorkspace(undefined, workspace, afterOpen)
+  }, showInfo }
 }

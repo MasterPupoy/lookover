@@ -1,6 +1,6 @@
 import './style.css'
 import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type LinkCommand, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type TagCommand, type TagCondition, type WorkspaceCommand } from '../../shared/model'
-import { copyPane, findingsToSend, isSensitive, matchesFinding, pageUrl } from '../../shared/logic'
+import { copyPane, findingsToSend, isSensitive, matchesFinding, matchesStage, pageUrl } from '../../shared/logic'
 import { locateResultSchema } from '../../shared/element-schema'
 import { sameLocatePage } from '../../shared/locate'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
@@ -12,6 +12,7 @@ import type { NoteConflictChoice } from '../../shared/agent-types'
 import { createAgentUI } from './agents'
 import { createLinkUI } from './links'
 import { createLibrary } from './library'
+import { createNavigator } from './navigator'
 import { createTagUI } from './tags'
 import { conditionExists, matchesTags, sortByNamespace } from '../../shared/tags'
 import { linkDisplay } from '../../shared/links'
@@ -369,8 +370,38 @@ const library = createLibrary({
   },
   openLink: openSavedLink,
   openInfoLink: url => openNewPage(new URL(url).hostname.slice(0, 120), url),
+  openNavigator: () => navigatorUI.open(),
   tags: tagUI
 })
+const navigatorUI = createNavigator({
+  getState: () => state,
+  tags: tagUI,
+  beforeOpen: closeMenus,
+  findingLabel,
+  paneSession: id => knownPanes.get(id)?.session,
+  currentUrl: id => {
+    try { return views.get(id)?.webview.getURL() } catch { return undefined }
+  },
+  decorateStatus: agents.decorateStatus,
+  findingLinks: linkUI.row,
+  findingControls,
+  decorateCard: agents.decorateCard,
+  rememberHistory: agents.rememberHistory,
+  showScreenshot,
+  // Locate reports on the rail card, so reveal it first when the rail hides it.
+  locate: finding => {
+    if (!locateCard(finding)?.checkVisibility()) openActivityFinding(finding)
+    startLocate(finding)
+  },
+  goToPane: (workspaceId, paneId) => {
+    if (workspaceId === state.activeWorkspaceId) goTo(paneId)
+    else library.openWorkspace(workspaceId, () => goTo(paneId))
+  },
+  openWorkspace: id => library.openWorkspace(id),
+  showInfo: id => library.showInfo(id),
+  showFindings: next => setFindingScope(next, true)
+})
+$('open-navigator').addEventListener('click', () => navigatorUI.open())
 function openAddPane(): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
   openPane()
@@ -414,6 +445,7 @@ function applyState(next: AppState): void {
   agents.refresh()
   positionInlineNote()
   library.refresh()
+  navigatorUI.refresh()
   tagUI.refresh()
 }
 function updatePane(id: string, patch: Partial<Pane>): void {
@@ -448,8 +480,8 @@ function openPane(pane?: Pane, split?: typeof splitRequest): void {
 function findingLabel(finding: Finding): string {
   return (finding.paneId ? knownPanes.get(finding.paneId)?.pane.label : undefined) ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
 }
-function openNote(finding: Finding): void {
-  editingNote = { id: finding.id, scope, afterSequence: state.activityCursor ?? 0 }
+function openNote(finding: Finding, noteScope = scope): void {
+  editingNote = { id: finding.id, scope: noteScope, afterSequence: state.activityCursor ?? 0 }
   $('note-context').textContent = finding.kind === 'general'
     ? `${findingLabel(finding)} · General note`
     : `${findingLabel(finding)} · ${finding.tag} · ${finding.screenshot.startsWith('skipped:') ? finding.screenshot : 'Screenshot captured'}`
@@ -1481,8 +1513,8 @@ $('filter-scope').addEventListener('change', () => {
 })
 function shownFindings(): Finding[] {
   const current = filter()
-  const status = $<HTMLSelectElement>('filter-status').value
-  return scopedFindings.filter(finding => (status === 'all' || findingStage(finding) === status) && matchesFinding(finding, current) &&
+  const status = $<HTMLSelectElement>('filter-status').value as Parameters<typeof matchesStage>[1]
+  return scopedFindings.filter(finding => matchesStage(finding, status) && matchesFinding(finding, current) &&
     matchesTags(state.tagRegistry, finding.tags, tagFilter))
 }
 function renderTagControls(): void {
@@ -1614,10 +1646,7 @@ function renderQueue(): void {
         card.append(skipped)
       } else {
         const src = `review-capture://capture/${finding.screenshot}`
-        const thumbnail = button('', () => {
-          $<HTMLImageElement>('screenshot-full').src = src
-          $<HTMLDialogElement>('screenshot-dialog').showModal()
-        }, `View screenshot for ${findingLabel(finding)} ${finding.tag}`)
+        const thumbnail = button('', () => showScreenshot(src), `View screenshot for ${findingLabel(finding)} ${finding.tag}`)
         thumbnail.className = 'thumbnail'
         const image = document.createElement('img')
         image.src = src
@@ -1640,47 +1669,7 @@ function renderQueue(): void {
     card.append(tagUI.chips(finding.tags))
     const links = linkUI.row(finding)
     if (links) card.append(links)
-    const controls = document.createElement('div')
-    controls.className = 'finding-actions'
-    if (finding.kind === 'element') {
-      const locate = button('Locate', () => startLocate(finding))
-      locate.className = 'locate-button'
-      const reason = locateUnavailable(finding)
-      if (reason) {
-        locate.disabled = true
-        locate.setAttribute('aria-description', reason)
-        const tooltip = document.createElement('span')
-        tooltip.title = reason
-        tooltip.append(locate)
-        controls.append(tooltip)
-      } else controls.append(locate)
-    }
-    controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, cardScope); status('Finding copied. Its sent status is unchanged.') })))
-    const tagsButton = button('Tags…', () => tagUI.openPicker({ kind: 'finding', id: finding.id }, tagsButton, findingLabel(finding)), `Tags for ${findingLabel(finding)}`)
-    tagsButton.setAttribute('aria-haspopup', 'dialog')
-    controls.append(tagsButton)
-    const addLink = button('Add link…', () => linkUI.openAdd(finding), `Add link to ${findingLabel(finding)}`)
-    addLink.setAttribute('aria-haspopup', 'dialog')
-    controls.append(addLink)
-    if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
-    if (finding.archivedAt) controls.append(
-      button('Delete permanently', () => act(async () => {
-        if (!confirm('Permanently delete this finding and its capture PNG, if any? Existing export folders will be kept.')) return
-        try {
-          applyState(await api.deleteArchivedFindings([finding.id], cardScope))
-          status('Finding permanently deleted. Export folders were kept.')
-        } catch (error) {
-          applyState((await api.load()).state)
-          throw error
-        }
-      })))
-    if (!finding.archivedAt) {
-      const edit = button('Edit note', () => openNote(finding))
-      edit.dataset.editNote = ''
-      controls.append(edit)
-    }
-    if (findingStage(finding) === 'unsent' && !finding.archivedAt) controls.append(
-      button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id, cardScope)); status('Finding deleted.') })))
+    const controls = findingControls(finding, cardScope)
     agents.decorateCard(card, finding, controls)
     card.append(controls)
     if (finding.kind === 'element') {
@@ -1721,6 +1710,55 @@ function renderQueue(): void {
   $('export-result').hidden = !state.lastExport
   $('export-path').textContent = state.lastExport
   $('export-path').title = state.lastExport ?? ''
+}
+function showScreenshot(src: string): void {
+  $<HTMLImageElement>('screenshot-full').src = src
+  $<HTMLDialogElement>('screenshot-dialog').showModal()
+}
+// A finding card's actions, shared by the findings rail and the Navigator's detail card.
+function findingControls(finding: Finding, actionScope: FindingScope, locate: (finding: ElementFinding) => void = startLocate): HTMLElement {
+  const controls = document.createElement('div')
+  controls.className = 'finding-actions'
+  if (finding.kind === 'element') {
+    const control = button('Locate', () => locate(finding))
+    control.className = 'locate-button'
+    const reason = locateUnavailable(finding)
+    if (reason) {
+      control.disabled = true
+      control.setAttribute('aria-description', reason)
+      const tooltip = document.createElement('span')
+      tooltip.title = reason
+      tooltip.append(control)
+      controls.append(tooltip)
+    } else controls.append(control)
+  }
+  controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, actionScope); status('Finding copied. Its sent status is unchanged.') })))
+  const tagsButton = button('Tags…', () => tagUI.openPicker({ kind: 'finding', id: finding.id }, tagsButton, findingLabel(finding)), `Tags for ${findingLabel(finding)}`)
+  tagsButton.setAttribute('aria-haspopup', 'dialog')
+  controls.append(tagsButton)
+  const addLink = button('Add link…', () => linkUI.openAdd(finding), `Add link to ${findingLabel(finding)}`)
+  addLink.setAttribute('aria-haspopup', 'dialog')
+  controls.append(addLink)
+  if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], actionScope)))
+  if (finding.archivedAt) controls.append(
+    button('Delete permanently', () => act(async () => {
+      if (!confirm('Permanently delete this finding and its capture PNG, if any? Existing export folders will be kept.')) return
+      try {
+        applyState(await api.deleteArchivedFindings([finding.id], actionScope))
+        status('Finding permanently deleted. Export folders were kept.')
+      } catch (error) {
+        applyState((await api.load()).state)
+        throw error
+      }
+    })))
+  if (!finding.archivedAt) {
+    const edit = button('Edit note', () => openNote(finding, actionScope))
+    edit.dataset.editNote = ''
+    controls.append(edit)
+  }
+  if (findingStage(finding) === 'unsent' && !finding.archivedAt) controls.append(
+    button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id, actionScope)); status('Finding deleted.') })))
+  return controls
 }
 function archive(ids?: string[], actionScope = scope): void {
   act(async () => {

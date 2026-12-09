@@ -17,6 +17,7 @@ import { proveSessions } from './e2e-sessions'
 import { proveLocate, relocateFixture, type RelocateVariant } from './e2e-relocate'
 import { proveTags } from './e2e-tags'
 import { proveLinks } from './e2e-links'
+import { proveNavigator } from './e2e-navigator'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const authUser = 'reviewer'
@@ -1634,6 +1635,18 @@ async function runLinkProof(): Promise<void> {
   await application!.close(); application = undefined
 }
 
+async function runNavigatorProof(): Promise<void> {
+  if (application) { await application.close(); application = undefined }
+  const data = join(userData, 'navigator')
+  await launch(data)
+  await proveNavigator({
+    page: () => page, app: () => application!, data, base, addPaneAt, guestIds, guestValue, waitRole, annotate, paneMenu,
+    close: async () => { await application!.close(); application = undefined },
+    launch: () => launch(data)
+  })
+  await application!.close(); application = undefined
+}
+
 async function runWorkspaceFileProof(): Promise<void> {
   if (application) { await application.close(); application = undefined }
   const data = join(userData, 'workspace-files')
@@ -1653,6 +1666,7 @@ async function runWorkspaceFileProof(): Promise<void> {
 async function proveReviewFixtures(): Promise<void> {
   if (process.argv.includes('--tags')) return runTagProof()
   if (process.argv.includes('--links')) return runLinkProof()
+  if (process.argv.includes('--navigator')) return runNavigatorProof()
   const onlySessions = process.argv.includes('--sessions')
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
@@ -1701,6 +1715,7 @@ async function proveReviewFixtures(): Promise<void> {
   if (all) {
     await runTagProof()
     await runLinkProof()
+    await runNavigatorProof()
   }
   if (all || onlyWorkspaceFiles) await runWorkspaceFileProof()
 }

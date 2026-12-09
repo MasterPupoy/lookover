@@ -48,6 +48,24 @@ Deleting a workspace removes its pane setup, saved links and info and closes its
 
 The **Findings scope** selector switches between a workspace, a folder and its subfolders, all workspaces, or Unfiled notes. The folder overview also has **View folder findings**. Folder and all-workspaces views group cards by workspace. Changing scope clears the selection. New notes always belong to the open workspace. Copy for agent, Export, and Archive sent respect the chosen scope even when filters hide some of its findings. The hand-off identifies its scope in the output.
 
+## Navigator
+
+Click **Navigator** in the app bar, or in the footer of the workspace-name menu, to see every folder, workspace, pane and finding in one tree. It covers the panes until you close it with **×**, Escape or a click outside it. Your pages stay live behind it, on the same document and scroll position.
+
+Each workspace lists its panes with their findings. **Workspace notes** holds general notes written without a pane, and **Removed panes** holds findings whose pane is gone, under the pane's saved label. **Unfiled notes** at the root holds findings kept from deleted workspaces. The number beside each item counts the findings under it that match the filters. Click an item's arrow, or double-click the item, to expand or collapse it. Expansion, selection and filters reset when Lookover restarts.
+
+**Filters.** Choose Active, Archived or both, and a status (Unsent, Sent, Taken or Resolved). **Filter by tag** works like the findings rail: a finding must match every condition. In the Navigator a finding also carries its pane's and workspace's tags, so filtering by a pane or workspace tag shows the findings under it. Items with no matching findings are hidden while a filter is on.
+
+**Details.** Click an item to see it on the right:
+
+- A finding shows its full note, a large screenshot (click it for full size), page title, URL, selector, text, attributes, tags, links, status, agent replies and history. Findings on sensitive paths show none of the page text, attributes or screenshot. The actions are the same as on the rail card: **Locate**, **Copy**, **Tags…**, **Add link…**, **Archive**, **Edit note**, **Delete**, **Restore**, **Reopen** and **Take back**.
+- A pane shows its session and colour, context, start URL, current URL when it is running, tags and its findings. Click a finding in the list to select it.
+- A workspace or folder shows its info, tags and finding counts, with **Open workspace**, **View findings**, **Info…** and **Tags…**.
+
+**Go to pane** closes the Navigator and brings the pane into the layout, opening its workspace first if needed. **Locate** closes the Navigator, shows the finding's card in the findings rail and locates the element there.
+
+With the tree focused, the arrow keys move and expand, Home and End jump to the first and last item, and Enter selects. There is no shortcut to open the Navigator.
+
 ## Workspace files
 
 Open the **Library** and choose **⋯ → Export…** next to a workspace or folder. The file includes pane setup, start URLs, layout, parked panes, saved links, workspace Info, workspace and pane tags, and session names and colours. Exporting a folder also includes its subfolders and workspaces. Leave **Include findings and screenshots** unchecked for a plain JSON `.lookover` file. Check it to include findings, including archived ones, with their tags and links, and available captures in a ZIP with the same extension. Sensitive-path findings have no screenshot or element text and attributes. Page addresses are written as stored, including queries and fragments, so an imported finding can still be located. Tags are written by name, and the file defines only the tags its items use. Workspace file export does not mark anything Sent.

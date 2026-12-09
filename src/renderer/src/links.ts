@@ -77,6 +77,9 @@ export function createLinkUI(opts: LinkUIOptions): { row(finding: Finding): HTML
     }
     items.push(opts.button('Copy link', () => use(finding, link, 'copy')))
     menu.setAttribute('aria-label', `Link ${linkDisplay(link)}`)
+    // A modal such as the Navigator makes everything outside it inert, so the menu joins the anchor's dialog.
+    const host = anchor.closest('dialog') ?? document.body
+    if (menu.parentElement !== host) host.append(menu)
     menu.replaceChildren(...items)
     opts.positionMenu(menu, anchor)
     menu.showPopover()

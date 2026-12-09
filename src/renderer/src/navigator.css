@@ -1,0 +1,45 @@
+/* The Navigator covers the workspace area below the app bar, like a wide Library drawer. */
+.lo-ws-dialog.navigator { inset: 44px 6px 6px 6px; width: auto; height: auto; min-height: 0; max-height: none; margin: 0; border-radius: 8px; box-shadow: 0 8px 28px #04080e69; }
+body:has(.app-header[hidden]) .lo-ws-dialog.navigator { inset-block-start: 6px; }
+.navigator::backdrop { background: #080d1466; }
+.navigator .lo-ws-header { padding: 7px 8px 7px 12px; gap: 10px; border-bottom: 1px solid var(--ws-line); }
+.navigator h2 { flex: none; margin: 0; font-size: 14px; }
+.navigator-filters { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.navigator-filters select { max-width: 170px; }
+.navigator-tag-chips { display: contents; }
+.navigator-body { display: grid; grid-template-columns: minmax(300px, 38%) minmax(0, 1fr); flex: 1; min-height: 0; }
+
+.navigator-tree, .navigator-tree ul { list-style: none; margin: 0; padding: 0; }
+.navigator-tree { overflow: auto; padding: 6px; border-right: 1px solid var(--ws-line); }
+.navigator-item { outline: none; }
+.navigator-row { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 6px 2px calc(4px + var(--level, 0) * 16px); border: 1px solid transparent; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.navigator-row:hover { background: #22324a; }
+.navigator-item[aria-selected=true] > .navigator-row { background: var(--ws-selected); border-color: #5689eb; }
+.navigator-toggle { flex: none; width: 18px; color: var(--ws-muted); font-size: 13px; text-align: center; }
+.navigator-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navigator-folder, .navigator-workspace { font-weight: 600; }
+.navigator-workspaceNotes, .navigator-removedPanes, .navigator-unfiled { color: var(--ws-muted); font-style: italic; }
+.navigator-meta { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-muted); font-size: 11px; }
+.navigator-row .tag-chips { flex: none; flex-wrap: nowrap; }
+.navigator-row .count { flex: none; }
+.navigator-empty { padding: 8px; }
+
+.navigator-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow: auto; padding: 14px 18px; }
+.navigator-detail-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.navigator-detail-heading h3 { min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
+.navigator-detail-heading .finding-status { margin-left: auto; }
+.navigator-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.navigator-note { font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.navigator-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 12px; }
+.navigator-facts dt { color: var(--ws-muted); }
+.navigator-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.navigator-code { font-family: ui-monospace, monospace; font-size: 11px; color: #b8cde9; }
+.navigator-info { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+button.navigator-shot { align-self: flex-start; max-width: 100%; height: auto; padding: 0; overflow: hidden; background: white; border-radius: 6px; }
+.navigator-shot img { display: block; max-width: 100%; max-height: 460px; object-fit: contain; }
+.navigator-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.navigator-card .finding-actions { gap: 4px 12px; }
+.navigator-card .finding-actions button { font-size: 12px; }
+.navigator-findings ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+.navigator-findings li button { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 28px; text-align: left; background: #141d29; border-color: var(--ws-line); }
+.navigator-findings li button:hover { background: #22324a; }

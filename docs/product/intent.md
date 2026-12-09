@@ -251,6 +251,26 @@ Decisions:
 - **Hand-off shape.** Copy, Copy for agent, Export JSON and agent reads carry `{url, label?, shortLabel?}`, never link IDs. Markdown lists them under `Links:` as `label (short label): URL`. Reviewer links are kept on sensitive-path findings, like the note.
 
 See [Local use](../local-use.md#links-on-notes).
+
+## Navigator
+
+Operator request (relayed, verbatim):
+
+> Tree navigator with larger cards. A navigator that shows workspace → panes → findings/notes as a tree (folders above workspaces), with counts, filtering by tag and status, and a larger detail card for the selected item: for a finding, the full note, screenshot, selector/text, tags, links, status and history; for a pane, its role, context, URL, tags and its findings. It complements the findings rail and Library; reuse their actions rather than duplicating behaviour. Mouse-first, keyboard optional, and it must never move, re-create or hide a live webview.
+
+Decisions:
+
+- **An overlay, like the Library drawer.** The Navigator is a modal dialog over the workspace area, opened from the app bar and the workspace switcher's footer. Panes stay where they are underneath, so no guest is moved, re-created or hidden, and closing it returns to the same pages.
+- **One tree, built from state.** `src/shared/navigator.ts` builds folders → workspaces → panes → findings with counts from `state.json` alone, so a renderer change cannot make counts disagree with the data. **Workspace notes**, **Removed panes** and **Unfiled notes** appear only when they hold findings, so empty groups do not crowd large trees. Only expanded nodes are rendered; 50 workspaces with a few hundred findings build and render in a few milliseconds.
+- **Same filters as the rail, wider tag reach.** Status uses the rail's stage predicate (`matchesStage`) and archive uses `matchesFinding`, so both views mean the same thing by "Sent" or "Archived". Tag conditions use the rail's AND rules, but a finding matches with its own tags plus its pane's and workspace's tags. In a tree, filtering by `env:staging` on a pane is expected to show what was found there; the rail keeps finding tags only. Reversing this means dropping the union in `navigatorTree`.
+- **Reused actions.** The detail card calls the rail's own card controls (`findingControls`, shared screenshot viewer, agent status and history) and the Library's open, Info and Tags functions. No action has a second implementation.
+- **Leaving the overlay.** **Go to pane** and **Locate** close the Navigator first, because both act on panes it covers. Locate runs from the finding's rail card, revealing it when the rail is hidden or filtered, so its messages and prompts appear where reviewers already see them. Removed panes have no Go to pane.
+- **View state.** Filters, expansion and selection reset at restart, like the rail filters. The first open expands the current workspace and its folders and selects the workspace.
+- **Keyboard optional.** Tree keys follow the ARIA tree pattern only while the tree has focus, and Escape closes the overlay. There is no global shortcut.
+- **Link menus inside the overlay.** The link chip's right-click menu opens inside whichever dialog holds the chip, because a modal dialog makes popovers outside it inert.
+
+See [Local use](../local-use.md#navigator).
+
 ## Workspace files
 
 The operator asked for Postman-style sharing: one file that a reviewer can send to a peer, containing a workspace or a folder tree with pane setup, layout, saved links and Info. Session names and colours carry over, but browser partitions and logins never do. Findings and screenshots are optional and off by default. Reviewer-written text is exported as written; Lookover does not scan it for secrets.

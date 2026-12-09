@@ -1,4 +1,5 @@
 import { findingStage } from './agent-findings'
+import type { FindingStage } from './agent-types'
 import { roleColours, type AppState, type ElementFinding, type ExportFinding, type ExportPane, type Finding, type FindingFilter, type HandoffLink, type Pane, type PaneSnapshot, type RoleColour, type Selection, type TagRegistry, type Workspace, type WorkspaceInfo } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
 import { handoffLinks } from './links'
@@ -184,6 +185,11 @@ export function matchesFinding(finding: Finding, filter: FindingFilter): boolean
   if (!query) return true
   const content = [finding.note, finding.role, ...(finding.kind === 'element' ? [finding.text, finding.url, finding.selector] : [])]
   return content.some(value => value?.toLowerCase().includes(query))
+}
+
+/** The status filter of the findings rail and the Navigator: `all` or one hand-off stage. */
+export function matchesStage(finding: Finding, stage: FindingStage | 'all'): boolean {
+  return stage === 'all' || findingStage(finding) === stage
 }
 
 export function renderMarkdown(findings: ExportFinding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string, workspaceInfo: WorkspaceInfo[] = []): string {
