@@ -2,13 +2,8 @@
 
 A small desktop workspace for reviewing live web pages with coding agents.
 
-<<<<<<< HEAD
 - Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own Chromium session, with persistent cookies and site storage.
-- Keep pane layouts, bookmarks and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
-=======
-- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own persistent login session.
 - Keep pane layouts, bookmarks, project info and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
->>>>>>> 26cd78c (Add workspace info notes and scoped agent reads)
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
 - Connect a local coding agent to one workspace or folder, and review what it reads or changes in finding history.
