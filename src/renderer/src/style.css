@@ -165,6 +165,10 @@ label { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; fo
 textarea { resize: vertical; width: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 .actions button { padding: 5px 10px; min-height: 30px; }
+#http-auth { width: min(420px, 90vw); overflow-wrap: anywhere; }
+#http-auth-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
+#http-auth-detail dt { color: #b2c0d4; }
+#http-auth-detail dd { margin: 0; white-space: pre-wrap; }
 #screenshot-dialog { width: min(1400px, 96vw); padding: 16px; }
 #screenshot-dialog .queue-heading { margin-bottom: 12px; padding: 0; }
 #screenshot-dialog h2 { margin: 0; }

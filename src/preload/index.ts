@@ -11,6 +11,7 @@ const api: ReviewAPI = {
   setWorkspaceMode: active => ipcRenderer.invoke('review:workspace-mode', active),
   recordWorkspaceChord: active => ipcRenderer.invoke('review:record-workspace-chord', active),
   associateGuest: (paneId, guestId) => ipcRenderer.invoke('review:associate', paneId, guestId),
+  answerHttpAuth: (id, username, password) => ipcRenderer.send('review:answer-http-auth', id, username, password),
   openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),
   capture: (paneId, guestId, selection) => ipcRenderer.invoke('review:capture', paneId, guestId, selection),

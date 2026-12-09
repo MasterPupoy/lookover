@@ -2,7 +2,7 @@
 
 A small desktop workspace for reviewing live web pages with coding agents.
 
-- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own persistent login session.
+- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own Chromium session, with persistent cookies and site storage.
 - Keep pane layouts, bookmarks and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
@@ -32,7 +32,7 @@ These builds have **no trusted publisher signature or macOS notarization**. Down
 - **Windows:** on SmartScreen choose **More info → Run anyway** if you trust the download.
 - **Linux:** run `chmod +x ./<download>.AppImage`, then execute it. AppImages may require your distribution's FUSE compatibility package. Alternatively install the Debian package with `sudo apt install ./<download>.deb`. Do not disable Chromium's sandbox to work around an unsupported host.
 
-Choose **+ Pane**, enter a role label and a web app URL, then sign in inside that pane. Add another pane for a separate login. Link-opened panes and duplicated workspace panes share their source pane's login. Click the workspace name to switch or open the Library. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for workspaces, shortcuts and storage.
+Choose **+ Pane**, enter a role label and a web app URL, then sign in inside that pane or answer its HTTP authentication prompt. Add another pane for a separate login. Link-opened panes and duplicated workspace panes share their source pane's login. Click the workspace name to switch or open the Library. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for workspaces, shortcuts and storage.
 
 ## Connect an agent
 
@@ -62,7 +62,7 @@ Data stays on your computer: pane settings, browser sessions, `state.json`, `age
 | Windows | `%APPDATA%/Lookover/` |
 | Linux | `${XDG_CONFIG_HOME:-~/.config}/Lookover/` |
 
-The app has **no telemetry and makes no outbound network calls of its own**; the web pages you open make their normal requests. Local MCP listens only on `127.0.0.1` while Lookover runs. The app has no cloud account, built-in agent or automatic updater. Guests have no Node integration, are blocked from the MCP endpoint, and are denied browser permissions. Sign in directly on the target page; never put credentials in a URL, note or pane context.
+The app has **no telemetry and makes no outbound network calls of its own**; the web pages you open make their normal requests. Local MCP listens only on `127.0.0.1` while Lookover runs. The app has no cloud account, built-in agent or automatic updater. Guests have no Node integration, are blocked from the MCP endpoint, and are denied browser permissions. Sign in directly on the target page. When a guest receives an HTTP authentication challenge, the shell clears what you type as it passes it to Chromium; Lookover does not save, log, export or share it with agents. Chromium's HTTP auth cache is in memory and clears on app restart. Never put credentials in a URL, note or pane context.
 
 Sensitive paths skip screenshots and element text/attributes by default, including login, MFA and recovery pages. Other captures and copied/exported content can still contain private application data: review it before sharing. Removing a pane or workspace does not erase its browser session. Deleting a finding does not delete previous exports. To erase everything, quit the app and remove its data directory.
 

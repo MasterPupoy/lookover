@@ -9,7 +9,7 @@ import { agentCommandSchema, agentCursorSchema, agentLinkSchema, noteConflictSch
 import { AgentServer } from './agent-server'
 import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, livePaneCount, replaceActiveLayout, requirePaneBudget, storedState } from '../shared/library'
 import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl } from '../shared/logic'
-import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
+import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type HttpAuthChallenge, type LinkAction, type ReviewEvent, type Selection } from '../shared/model'
 import { batchIdsSchema, chromeSchema, findingScopeSchema, panesSchema, parseTiling, pathsSchema, selectionSchema, stateSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
 import { addTile, retainTiles } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
@@ -40,6 +40,12 @@ interface GuestAttachment {
   reject(error: Error): void
 }
 const attachments = new Map<number, GuestAttachment>()
+const authQueue = new Map<string, {
+  challenge: HttpAuthChallenge
+  reply: (username?: string, password?: string) => void
+}>()
+let activeAuth: string | undefined
+let quitting = false
 let operations = Promise.resolve<unknown>(undefined)
 
 function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -68,6 +74,51 @@ function handle(channel: string, action: (...args: unknown[]) => Promise<unknown
 
 function notify(event: ReviewEvent): void {
   if (window && !window.isDestroyed()) window.webContents.send('review:event', event)
+}
+
+function showNextAuth(): void {
+  if (activeAuth) return
+  const next = authQueue.values().next().value
+  if (!next) return
+  activeAuth = next.challenge.id
+  notify({ kind: 'httpAuth', challenge: next.challenge })
+}
+
+function cancelAuth(guestId?: number): void {
+  for (const [id, { challenge, reply }] of authQueue) {
+    if (guestId !== undefined && challenge.guestId !== guestId) continue
+    authQueue.delete(id)
+    if (activeAuth === id) {
+      activeAuth = undefined
+      notify({ kind: 'httpAuthDismissed', id })
+    }
+    reply()
+  }
+  showNextAuth()
+}
+
+function bindHttpAuth(guest: Electron.WebContents): void {
+  const guestId = guest.id
+  guest.on('login', (event, details, auth, reply) => {
+    event.preventDefault()
+    if (quitting || window.isDestroyed()) { reply(); return }
+    const { host, port, scheme, realm, isProxy } = auth
+    // Chromium normalizes the scheme token. Preserve its wire spelling when
+    // available, skipping commas inside quoted challenge parameters.
+    const headers = details.responseHeaders?.[isProxy ? 'proxy-authenticate' : 'www-authenticate']
+    const parts = (Array.isArray(headers) ? headers.join(',') : headers)?.match(/(?:[^,"]|"(?:[^"\\]|\\.)*")+/g)
+    const wireScheme = parts?.map(part => part.trimStart().match(/^[^\s=]+(?=\s|$)/)?.[0])
+      .find(token => token?.toLowerCase() === scheme.toLowerCase())
+    const id = randomUUID()
+    authQueue.set(id, { challenge: {
+      id, guestId, host, port, scheme: wireScheme ?? scheme, realm, isProxy,
+      insecure: details.url.startsWith('http:'), retry: !details.firstAuthAttempt
+    }, reply })
+    showNextAuth()
+  })
+  guest.on('did-start-navigation', event => { if (event.isMainFrame) cancelAuth(guestId) })
+  guest.on('render-process-gone', () => cancelAuth(guestId))
+  guest.once('destroyed', () => cancelAuth(guestId))
 }
 function showFailure(error: unknown): void {
   notify({ kind: 'notice', message: error instanceof Error ? error.message : 'Operation failed.' })
@@ -105,6 +156,7 @@ async function closeInactiveGuests(): Promise<void> {
     if (livePane(paneId)) continue
     const guest = webContents.fromId(guestId)
     if (!guest || guest.isDestroyed()) continue
+    cancelAuth(guestId)
     const { promise, resolve } = Promise.withResolvers<void>()
     guest.once('destroyed', () => resolve())
     if (closing) closing.push(promise)
@@ -126,7 +178,7 @@ function bindShortcuts(contents: Electron.WebContents, guest = false): void {
     }
     if (input.type !== 'keyDown') return
     consumed.delete(input.code)
-    if (!guest && recordingChord) return
+    if (activeAuth || (!guest && recordingChord)) return
     const prevent = (): void => { consumed.add(input.code); event.preventDefault() }
     const paneId = guest ? guests.get(contents.id) : undefined
     if (guest && (!paneId || !state.panes.some(pane => pane.id === paneId))) return
@@ -340,6 +392,10 @@ async function createWindow(): Promise<void> {
   if (process.platform === 'darwin') window.setWindowButtonVisibility(!state.chrome.zen)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   bindShortcuts(window.webContents)
+  window.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) cancelAuth()
+  })
+  window.webContents.on('render-process-gone', () => cancelAuth())
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', (event, preferences, params) => {
     const allowed = state.workspaces.some(item => state.liveWorkspaceIds.includes(item.id) &&
@@ -367,6 +423,7 @@ async function createWindow(): Promise<void> {
       attachment.reject(new Error('Source pane was closed.'))
     })
     bindShortcuts(guest, true)
+    bindHttpAuth(guest)
     guest.setWindowOpenHandler(({ url }) => { openGuestLink(guest, url, 'pane'); return { action: 'deny' } })
     const observe = (url: string): void => {
       const safe = safeResumeUrl(url, state.sensitivePaths)
@@ -447,7 +504,23 @@ async function start(): Promise<void> {
     // A busy or invalid optional endpoint must not prevent local review.
     agents = undefined
   }
-  app.on('before-quit', () => agents?.close())
+  app.on('before-quit', () => {
+    quitting = true
+    cancelAuth()
+    agents?.close()
+  })
+  ipcMain.on('review:answer-http-auth', (event, id: unknown, username: unknown, password: unknown) => {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame || typeof id !== 'string' || id !== activeAuth) return
+    const request = authQueue.get(id)
+    if (!request) return
+    authQueue.delete(id)
+    activeAuth = undefined
+    // This path is deliberately synchronous and outside the state/agent queues.
+    if (typeof username === 'string' && typeof password === 'string') request.reply(username, password)
+    else request.reply()
+    showNextAuth()
+  })
   protocol.handle('review-capture', request => {
     const url = new URL(request.url)
     const filename = /^\/([a-f0-9-]{36}\.png)$/.exec(url.pathname)?.[1]

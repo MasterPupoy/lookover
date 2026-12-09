@@ -108,6 +108,17 @@ export interface AppState {
   activityCursor?: number
   agentSeen?: number
 }
+export interface HttpAuthChallenge {
+  id: string
+  guestId: number
+  host: string
+  port: number
+  scheme: string
+  realm: string
+  isProxy: boolean
+  insecure: boolean
+  retry: boolean
+}
 export type ReviewEvent =
   | { kind: 'state'; state: AppState }
   | { kind: 'notice'; message: string }
@@ -115,6 +126,8 @@ export type ReviewEvent =
   | { kind: 'workspaceMode'; active: boolean; paneId?: string }
   | { kind: 'workspaceKey'; key: string }
   | { kind: 'agents'; status: AgentStatus }
+  | { kind: 'httpAuth'; challenge: HttpAuthChallenge }
+  | { kind: 'httpAuthDismissed'; id: string }
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
@@ -126,6 +139,7 @@ export interface ReviewAPI {
   setWorkspaceMode(active: boolean): Promise<void>
   recordWorkspaceChord(active: boolean): Promise<void>
   associateGuest(paneId: string, guestId: number): Promise<void>
+  answerHttpAuth(id: string, username?: string, password?: string): void
   openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
   capture(paneId: string, guestId: number, selection: Selection): Promise<AppState>

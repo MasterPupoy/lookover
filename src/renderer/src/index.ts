@@ -1,5 +1,5 @@
 import './style.css'
-import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type Pane, type ReviewAPI, type RoleColour, type Selection, type WorkspaceCommand } from '../../shared/model'
+import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type RoleColour, type Selection, type WorkspaceCommand } from '../../shared/model'
 import { copyPane, findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
 import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
@@ -89,6 +89,58 @@ async function run(action: () => Promise<void>): Promise<void> {
 function act(action: () => Promise<void>): void {
   actions = actions.then(() => run(action))
 }
+
+const httpAuth = $<HTMLDialogElement>('http-auth')
+const authUser = $<HTMLInputElement>('http-auth-username')
+const authPassword = $<HTMLInputElement>('http-auth-password')
+let authId: string | undefined
+
+function finishHttpAuth(submit = false, respond = true): void {
+  const id = authId
+  authId = undefined
+  const username = submit ? authUser.value : undefined
+  const password = submit ? authPassword.value : undefined
+  authUser.value = authPassword.value = ''
+  if (id && respond) api.answerHttpAuth(id, username, password)
+  httpAuth.close()
+}
+
+function showHttpAuth(challenge: HttpAuthChallenge): void {
+  // A pane can be challenged before its first document reaches dom-ready.
+  const paneId = [...views].find(([, view]) => {
+    try { return view.webview.getWebContentsId() === challenge.guestId } catch { return false }
+  })?.[0]
+  const pane = paneId && knownPanes.get(paneId)
+  if (!pane) { api.answerHttpAuth(challenge.id); return }
+  authId = challenge.id
+  closeMenus()
+  if (letterPickPane) endLetterPick()
+  httpAuth.style.setProperty('--role-colour', pane.colour)
+  $('http-auth-pane').textContent = pane.label
+  $('http-auth-source').textContent = challenge.isProxy ? 'Proxy' : 'Server'
+  const host = challenge.host.includes(':') && !challenge.host.startsWith('[') ? `[${challenge.host}]` : challenge.host
+  $('http-auth-host').textContent = `${host}:${challenge.port}`
+  $('http-auth-scheme').textContent = challenge.scheme
+  $('http-auth-realm').textContent = challenge.realm
+  $('http-auth-retry').hidden = !challenge.retry
+  const warning = $('http-auth-warning')
+  warning.hidden = !challenge.insecure && !challenge.isProxy
+  warning.textContent = challenge.insecure ? 'This connection uses plain HTTP. Your credentials will be sent unencrypted.'
+    : 'The page’s HTTPS connection does not guarantee encryption to the proxy.'
+  httpAuth.showModal()
+  void api.associateGuest(pane.id, challenge.guestId).catch(() => {
+    if (authId === challenge.id) finishHttpAuth()
+  })
+}
+
+$('http-auth-form').addEventListener('submit', event => {
+  event.preventDefault()
+  finishHttpAuth(true)
+})
+$('http-auth-cancel').addEventListener('click', () => finishHttpAuth())
+httpAuth.addEventListener('cancel', event => { event.preventDefault(); finishHttpAuth() })
+httpAuth.addEventListener('close', () => { if (!httpAuth.open && authId) finishHttpAuth() })
+window.addEventListener('beforeunload', () => finishHttpAuth(false, false))
 function button(label: string, action: () => void, title?: string): HTMLButtonElement {
   const element = document.createElement('button')
   element.type = 'button'
@@ -1655,7 +1707,7 @@ function workspaceCommand(key: string): boolean {
 document.addEventListener('keydown', event => {
   // Main intercepts native shortcuts (including guest focus) and prevents their
   // keydown. This handles shell-only dispatch without handling that event twice.
-  if (!state || event.defaultPrevented || event.repeat || event.isComposing) return
+  if (!state || httpAuth.open || event.defaultPrevented || event.repeat || event.isComposing) return
   const editable = (event.target as Element).closest('input, textarea, select, [contenteditable=true]')
   if (workspaceMode && !event.altKey && !event.metaKey && !event.ctrlKey && !editable && workspaceCommand(event.key)) {
     event.preventDefault()
@@ -1761,7 +1813,7 @@ $('screenshot-full').addEventListener('error', () => status('Could not load the 
 void run(async () => {
   const loaded = await api.load()
   guestPreload = loaded.guestPreload
-  applyState(loaded.state)
+  // Subscribe before mounting any guests; their start URLs can challenge immediately.
   let receivedAgentStatus = false
   const unsubscribe = api.onEvent(event => {
     if (event.kind === 'state') applyState(event.state)
@@ -1769,12 +1821,15 @@ void run(async () => {
     else if (event.kind === 'toggleChrome') toggleChrome(event.key)
     else if (event.kind === 'workspaceMode') receiveWorkspaceMode(event.active, event.paneId)
     else if (event.kind === 'agents') { receivedAgentStatus = true; agents.receive(event.status) }
-    else if (workspaceMode) workspaceCommand(event.key)
+    else if (event.kind === 'httpAuth') showHttpAuth(event.challenge)
+    else if (event.kind === 'httpAuthDismissed') { if (authId === event.id) finishHttpAuth(false, false) }
+    else if (!httpAuth.open && workspaceMode) workspaceCommand(event.key)
   })
+  applyState(loaded.state)
   const { width, height } = workspaceBounds()
   await api.workspaceSize(width, height)
   window.addEventListener('beforeunload', unsubscribe, { once: true })
-  status('Ready. Sign in directly inside each pane. No credentials are collected by the review shell.')
+  status('Ready. Sign in inside each pane. HTTP authentication goes straight to Chromium and is not saved by Lookover.')
   document.body.setAttribute('aria-busy', 'false')
   void run(async () => {
     const agentStatus = await api.agentStatus()

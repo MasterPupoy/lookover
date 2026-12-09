@@ -6,7 +6,7 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 
 ## Rules
 
-- Never read, print, log or store target-site credentials. Logins happen by the reviewer typing into a pane.
+- Never read target-site cookies or sign-in fields inside a pane. Reviewers sign in there directly. For a guest's HTTP authentication challenge only, the shell passes what the reviewer types straight to Chromium, clears the fields immediately, and retains no copy in renderer or main app state after the callback. Never print, log, store, export, or send target-site credentials to agents.
 - No telemetry and no outbound network calls of the app's own.
 - Guest pages run without Node integration and with context isolation. Expose only narrow IPC.
 - Never move a live `<webview>` in the DOM, re-create it, or hide it with `display:none`: that reloads the guest and loses its page state. Lay panes out with CSS only; park hidden panes offscreen.
@@ -22,7 +22,7 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 - `bun run dist` — build and package the current platform into ignored `dist/`; configuration is in `electron-builder.yml`.
 - `bun run typecheck` — TypeScript checks.
 - `bun run test` — unit tests for selectors, sensitivity, state migration, filtering/export and inline note placement.
-- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data. Covers sessions, inline notes, copy/export, archive, guest-area ratios, role colours, zen and layout changes without reloading guests. Saves fixture screenshots in `/tmp/lookover-slice5/`. Run `build` first.
+- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data. Covers sessions, HTTP authentication, inline notes, copy/export, archive, guest-area ratios, role colours, zen and layout changes without reloading guests. Saves fixture screenshots in `/tmp/lookover-slice5/` and HTTP authentication screenshots in `/tmp/lookover-basic-auth/`. Run `build` first.
   On a 1440×900 macOS display, the e2e's temporary app uses simple fullscreen to obtain a true 1440×900 content viewport rather than losing 25px to the menu bar.
 
 ## Entry points

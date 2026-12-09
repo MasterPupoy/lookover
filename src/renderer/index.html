@@ -143,6 +143,22 @@
     <label>Role colour<select id="pane-colour"></select></label>
     <div class="actions"><button type="button" data-close="pane-dialog">Cancel</button><button type="submit" class="primary">Save pane</button></div>
   </form></dialog>
+  <dialog id="http-auth" aria-labelledby="http-auth-heading" aria-describedby="http-auth-detail http-auth-retry http-auth-warning">
+    <form id="http-auth-form" method="dialog" autocomplete="off">
+      <h2 id="http-auth-heading">HTTP authentication</h2>
+      <p><span class="role-dot" aria-hidden="true"></span> <bdi id="http-auth-pane"></bdi></p>
+      <dl id="http-auth-detail">
+        <dt id="http-auth-source">Server</dt><dd><bdi id="http-auth-host"></bdi></dd>
+        <dt>Scheme</dt><dd><bdi id="http-auth-scheme"></bdi></dd>
+        <dt>Realm</dt><dd><bdi id="http-auth-realm"></bdi></dd>
+      </dl>
+      <p id="http-auth-warning" class="note-error" hidden></p>
+      <p id="http-auth-retry" class="note-error" hidden>The server rejected those details. Try again.</p>
+      <label>Username<input id="http-auth-username" autocomplete="off" autocapitalize="none" spellcheck="false" autofocus></label>
+      <label>Password<input id="http-auth-password" type="password" autocomplete="off"></label>
+      <div class="actions"><button id="http-auth-cancel" type="button">Cancel</button><button type="submit" class="primary">Sign in</button></div>
+    </form>
+  </dialog>
   <section id="inline-note" class="inline-note" popover="manual" role="dialog" aria-labelledby="inline-note-heading" aria-describedby="inline-note-hint">
     <form id="inline-note-form">
       <h2 id="inline-note-heading">Finding note</h2>

@@ -25,8 +25,14 @@ Reviewers need to compare a live web app across roles without sharing one login 
 
 ## Privacy constraints
 
-- Review targets are HTTP(S) applications chosen by the reviewer. Sign-in happens directly in each pane; the app must not read, print or store credentials itself.
+- Review targets are HTTP(S) applications chosen by the reviewer. The app does not read pane sign-in fields or cookies. For Chromium HTTP authentication challenges only, the shell may take the reviewer’s input in a prompt and pass it straight to Chromium; it never prints, logs, retains, exports or sends those credentials to agents.
 - Login, two-factor enrollment and recovery-code screens must not be captured. Sensitive-path filtering also excludes their element text and attributes.
+
+HTTP authentication decision (2026-12-09, operator):
+
+> feature request. basic auth popup not working
+
+Show a guest-only prompt with pane and challenge identity, an unencrypted-HTTP warning, and retry or cancel. This is not saved-credential or role-login management: the app clears the fields immediately and Chromium only caches HTTP authentication in the pane’s partition until the app quits.
 
 ## Assumptions
 

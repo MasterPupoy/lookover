@@ -14,8 +14,24 @@ import { proveWorkspaces } from './e2e-workspaces'
 import { proveAgents } from './e2e-agents'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
+const authUser = 'reviewer'
+const authPassword = 'synthetic-http-auth-password'
+const wrongAuthPassword = 'synthetic-http-auth-rejected'
+const authRealm = 'Review, <sample> & QA'
+const authToken = Buffer.from(`${authUser}:${authPassword}`).toString('base64')
+const authSecrets = [authPassword, wrongAuthPassword, authToken, Buffer.from(`${authUser}:${wrongAuthPassword}`).toString('base64')]
+  .flatMap(value => [Buffer.from(value), Buffer.from(value, 'utf16le')])
+let authChallenges = 0
 const server = createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://app.example.test')
+  const isProtected = url.pathname === '/protected'
+  if (isProtected && request.headers.authorization !== `Basic ${authToken}`) {
+    authChallenges++
+    response.writeHead(401, {
+      'WWW-Authenticate': `Basic realm="${authRealm}"`, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'
+    })
+    response.end('<!doctype html><h1 id="role">auth-required</h1>'); return
+  }
   const role = /(?:^|; )role=(admin|viewer)(?:;|$)/.exec(request.headers.cookie || '')?.[1] || 'anonymous'
   const loginRole = url.searchParams.get('as')
   if (url.pathname === '/login' && (loginRole === 'admin' || loginRole === 'viewer')) {
@@ -26,10 +42,10 @@ const server = createServer((request, response) => {
   response.end(`<!doctype html><html><head><title>Role fixture</title>
     ${url.searchParams.has('inline-layout') ? '<style>@media (min-width: 360px) and (max-width: 420px) { #action { position: relative; top: 48px } }</style>' : ''}
     </head><body>
-    <h1 id="role">${role}</h1>
+    <h1 id="role">${isProtected ? 'protected' : role}</h1>
     ${url.pathname === '/login' ? '<h2 id="login-title" aria-label="SYNTHETIC-ATTRIBUTE-SECRET">Login screen <code>SYNTHETIC-RECOVERY-CODE</code></h2>' : '<button id="action" style="margin:30px;padding:20px">Review action</button>'}
     <button id="edge-action" style="position:fixed;right:2px;bottom:2px">Edge action</button>
-    <a id="new-pane" href="/linked" target="_blank">Open linked page</a>
+    <a id="new-pane" href="${isProtected ? '/protected' : '/linked'}" target="_blank">Open linked page</a>
     <output id="clicks">0</output>
     <script>window.clicks=0;document.querySelector('#action')?.addEventListener('click',()=>{document.querySelector('#clicks').textContent=String(++window.clicks)})</script>
     ${url.pathname.startsWith('/proof') ? proofFixture : ''}
@@ -1359,11 +1375,169 @@ async function proveExistingFixture(): Promise<void> {
   await application!.close(); application = undefined
 }
 
+function assertNoHttpAuthSecret(contents: Buffer): void {
+  assert(!authSecrets.some(secret => contents.includes(secret)), 'A synthetic HTTP auth secret was retained.')
+}
+
+async function scanHttpAuthData(directory: string): Promise<number> {
+  let files = 0
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files += await scanHttpAuthData(path)
+    else if (entry.isFile()) { assertNoHttpAuthSecret(await readFile(path)); files++ }
+  }
+  return files
+}
+
+const fixtureGuestNavigate = (id: number, url: string) => application!.evaluate(({ webContents }, input) => {
+  void webContents.fromId(input.id)!.loadURL(input.url).catch(() => undefined)
+}, { id, url })
+
+async function proveHttpAuth(): Promise<void> {
+  const data = join(userData, 'http-auth')
+  const screenshots = '/tmp/lookover-basic-auth'
+  const protectedUrl = `${base}/protected`
+  const open = async () => {
+    await launch(data)
+    const output: Buffer[] = []
+    const child = application!.process()
+    child.stdout?.on('data', chunk => output.push(Buffer.from(chunk)))
+    child.stderr?.on('data', chunk => output.push(Buffer.from(chunk)))
+    page.on('console', message => assertNoHttpAuthSecret(Buffer.from(message.text())))
+    page.on('pageerror', error => assertNoHttpAuthSecret(Buffer.from(error.message)))
+    const closed = Promise.withResolvers<void>()
+    child.once('close', () => closed.resolve())
+    return async () => {
+      await application!.close(); application = undefined
+      await closed.promise
+      assertNoHttpAuthSecret(Buffer.concat(output))
+    }
+  }
+  let close = await open()
+  const prompt = page.locator('#http-auth')
+  const retry = page.locator('#http-auth-retry')
+  const owner = page.locator('#http-auth-pane')
+  const clearFields = async () => {
+    assert(await page.locator('#http-auth input').evaluateAll(inputs => inputs.every(input => !(input as HTMLInputElement).value)),
+      'HTTP auth fields were not cleared.')
+  }
+  const enterDetails = async (password: string) => {
+    await prompt.getByRole('textbox', { name: 'Username' }).fill(authUser)
+    await prompt.getByLabel('Password', { exact: true }).focus()
+    await page.keyboard.insertText(password).catch(() => { throw new Error('Could not type the fixture password.') })
+    await prompt.getByRole('button', { name: 'Sign in', exact: true }).click()
+  }
+
+  await page.locator('#app-more').click()
+  await page.locator('#toggle-workspace-shortcuts').click()
+  await nativeKey('F6')
+  await addPaneAt('Review', protectedUrl)
+  await prompt.waitFor({ state: 'visible' })
+  assert.equal(await owner.textContent(), 'Review')
+  assert.equal(await page.locator('#http-auth-host').textContent(), `app.example.test:${port}`)
+  assert.equal(await page.locator('#http-auth-source').textContent(), 'Server')
+  assert.equal(await page.locator('#http-auth-scheme').textContent(), 'Basic')
+  assert.equal(await page.locator('#http-auth-realm').textContent(), authRealm)
+  assert.equal(await page.locator('#http-auth-realm').locator('*').count(), 0)
+  assert.equal(await prompt.locator('.role-dot').evaluate(dot => getComputedStyle(dot).backgroundColor), 'rgb(130, 189, 255)')
+  assert.equal(await retry.isVisible(), false)
+  await mkdir(screenshots, { recursive: true })
+  await page.screenshot({ path: join(screenshots, 'prompt.png') })
+  await page.locator('#http-auth-warning').screenshot({ path: join(screenshots, 'http-warning.png') })
+  await prompt.getByRole('button', { name: 'Sign in', exact: true }).press('?')
+  assert.equal(await page.locator('#workspace-guide').isVisible(), false)
+  await enterDetails(wrongAuthPassword)
+  await retry.waitFor({ state: 'visible' })
+  assert.match((await retry.textContent())!, /The server rejected those details/)
+  await clearFields()
+  await page.screenshot({ path: join(screenshots, 'retry.png') })
+  await enterDetails(authPassword)
+  await prompt.waitFor({ state: 'hidden' })
+  await clearFields()
+  const [review] = await guestIds()
+  await waitRole(review, 'protected')
+  await page.locator('.pane .pick').first().waitFor()
+  await annotate(0, '#action', 'Protected fixture finding')
+  const findingState = await stateNow()
+  assert.equal(findingState.findings.length, 1)
+  assertNoHttpAuthSecret(Buffer.from(JSON.stringify(findingState.findings)))
+  await page.locator('#export').click()
+  await page.locator('#export-result').waitFor({ state: 'visible' })
+
+  await clickElement(0, '#new-pane')
+  await page.locator('webview').nth(1).waitFor({ state: 'attached' })
+  await page.locator('.pane').nth(1).getByRole('button', { name: 'Pick element', exact: true }).waitFor()
+  const [, shared] = await guestIds()
+  await waitRole(shared, 'protected')
+  assert.equal(await page.locator('webview').nth(0).getAttribute('partition'), await page.locator('webview').nth(1).getAttribute('partition'))
+  assert.equal(await prompt.isVisible(), false)
+
+  await addPaneAt('Independent', base)
+  await addPaneAt('Other', base)
+  await page.waitForFunction(() => document.querySelectorAll('.pane .pick:enabled').length === 4)
+  const [, , independent, other] = await guestIds()
+  await fixtureGuestNavigate(independent, protectedUrl)
+  await prompt.waitFor({ state: 'visible' })
+  assert.equal(await owner.textContent(), 'Independent')
+  assert.notEqual(await page.locator('webview').nth(0).getAttribute('partition'), await page.locator('webview').nth(2).getAttribute('partition'))
+  const beforeQueued = authChallenges
+  await fixtureGuestNavigate(other, protectedUrl)
+  const deadline = Date.now() + 3000
+  while (authChallenges === beforeQueued && Date.now() < deadline) await delay(20)
+  assert(authChallenges > beforeQueued, 'The second pane did not reach its challenge.')
+  assert.equal(await owner.textContent(), 'Independent')
+  await prompt.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await waitRole(independent, 'auth-required')
+  await page.waitForFunction(() => document.querySelector('#http-auth-pane')?.textContent === 'Other')
+  assert(await prompt.isVisible())
+  await fixtureGuestNavigate(other, base)
+  await prompt.waitFor({ state: 'hidden' })
+  await waitRole(other, 'anonymous')
+
+  await fixtureGuestNavigate(independent, protectedUrl)
+  await prompt.waitFor({ state: 'visible' })
+  // The shell modal disables background buttons; exercise the same removal IPC
+  // to check the cancellation if a pane is removed during a pending challenge.
+  await page.evaluate(async () => {
+    const { state } = await window.review.load()
+    await window.review.savePanes(state.panes.filter(pane => pane.label !== 'Independent'), state.revision)
+  })
+  await prompt.waitFor({ state: 'hidden' })
+  assert(!(await application!.evaluate(({ webContents }, id) => !!webContents.fromId(id), independent)))
+  await clearFields()
+
+  await fixtureGuestNavigate(other, protectedUrl)
+  await prompt.waitFor({ state: 'visible' })
+  await page.evaluate(async () => {
+    const { state } = await window.review.load()
+    const workspaceId = state.activeWorkspaceId
+    const next = await window.review.changeWorkspace({ kind: 'create', name: 'Empty fixture workspace', folderId: null }, state.revision)
+    const slept = await window.review.changeWorkspace({ kind: 'sleep', id: workspaceId }, next.revision)
+    await window.review.changeWorkspace({ kind: 'open', id: workspaceId }, slept.revision)
+  })
+  await prompt.waitFor({ state: 'hidden' })
+  assert(!(await application!.evaluate(({ webContents }, id) => !!webContents.fromId(id), other)))
+  console.log('PASS HTTP auth prompts, retries, queues and cancels by pane')
+
+  await close()
+  close = await open()
+  await page.locator('#http-auth').waitFor({ state: 'visible' })
+  assert.match((await page.locator('#http-auth-pane').textContent())!, /^Review( 2)?$/)
+  assert.equal(await page.locator('#http-auth-retry').isVisible(), false)
+  await close() // Quit with the challenge still outstanding.
+  console.log('PASS HTTP auth cache is partition-local and cleared on restart')
+  const files = await scanHttpAuthData(data)
+  assert(files > 0, 'No profile files were scanned.')
+  console.log('PASS HTTP auth credentials are absent from findings, user data and app output')
+}
+
 try {
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
-  if (!onlyWorkspaces && !onlyAgents) await proveExistingFixture()
-  if (!onlyAgents || onlyWorkspaces) {
+  const onlyHttpAuth = process.argv.includes('--http-auth')
+  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveExistingFixture()
+  if (!onlyWorkspaces && !onlyAgents) await proveHttpAuth()
+  if (!onlyHttpAuth && (!onlyAgents || onlyWorkspaces)) {
     const workspacesData = join(userData, 'workspace-library')
     await launch(workspacesData)
     await proveWorkspaces({
@@ -1376,7 +1550,7 @@ try {
     })
     await application!.close(); application = undefined
   }
-  if (!onlyWorkspaces || onlyAgents) {
+  if (!onlyHttpAuth && (!onlyWorkspaces || onlyAgents)) {
     const agentData = join(userData, 'agent-access')
     await launch(agentData)
     await proveAgents({
