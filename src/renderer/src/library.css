@@ -74,7 +74,8 @@
 body:has(.app-header[hidden]) .lo-ws-dialog.lo-ws-drawer { inset-block-start: 6px; }
 .lo-ws-drawer::backdrop, .lo-ws-manage::backdrop { background: transparent; }
 .lo-ws-drawer .lo-ws-header { padding: 7px 8px 5px 10px; gap: 5px; }
-.lo-ws-drawer h2 { font-size: 14px; }
+.lo-ws-drawer h2 { flex: none; font-size: 14px; }
+.lo-ws-drawer .lo-ws-header > .lo-ws-toolbar { flex: 1; min-width: 0; justify-content: flex-end; }
 .lo-ws-drawer .lo-ws-body { padding: 0 8px 4px; flex: 1; gap: 6px; overflow: hidden; }
 .lo-ws-drawer .lo-ws-footer { justify-content: flex-start; padding: 9px 10px; }
 .lo-ws-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
@@ -117,6 +118,9 @@ body:has(.app-header[hidden]) .lo-ws-dialog.lo-ws-drawer { inset-block-start: 6p
 .lo-ws-field { display: grid; gap: 4px; min-width: 0; }
 .lo-ws-check { display: flex; flex-direction: row; align-items: flex-start; gap: 6px; }
 .lo-ws-choices, .lo-ws-form fieldset { min-inline-size: 0; margin: 0; }
+
+.lo-ws-file-name { overflow-wrap: anywhere; }
+.lo-ws-file-list { margin: 0; padding-inline-start: 18px; }
 .lo-ws-choices { display: grid; gap: 3px; padding: 3px 0 0; border: 0; }
 .lo-ws-form legend { padding: 0; color: var(--ws-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .045em; }
 .lo-ws-choice { display: flex; flex-direction: row; align-items: flex-start; gap: 7px; padding: 8px; border: 1px solid transparent; border-radius: 6px; }

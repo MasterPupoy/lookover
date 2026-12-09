@@ -48,6 +48,18 @@ Deleting a workspace removes its pane setup, saved links and info and closes its
 
 The **Findings scope** selector switches between a workspace, a folder and its subfolders, all workspaces, or Unfiled notes. The folder overview also has **View folder findings**. Folder and all-workspaces views group cards by workspace. Changing scope clears the selection. New notes always belong to the open workspace. Copy for agent, Export, and Archive sent respect the chosen scope even when filters hide some of its findings. The hand-off identifies its scope in the output.
 
+## Workspace files
+
+Open the **Library** and choose **⋯ → Export…** next to a workspace or folder. The file includes pane setup, start URLs, layout, parked panes, saved links, workspace Info, workspace and pane tags, and session names and colours. Exporting a folder also includes its subfolders and workspaces. Leave **Include findings and screenshots** unchecked for a plain JSON `.lookover` file. Check it to include findings, including archived ones, with their tags and links, and available captures in a ZIP with the same extension. Sensitive-path findings have no screenshot or element text and attributes. Page addresses are written as stored, including queries and fragments, so an imported finding can still be located. Tags are written by name, and the file defines only the tags its items use. Workspace file export does not mark anything Sent.
+
+The app never includes logins, partition keys, cookies, site storage, HTTP authentication, wake URLs, agent state or app-managed file paths. Pane context, workspace Info and notes are exported as written. Review those fields, page addresses and any included screenshots before sharing.
+
+To import, choose **Import…** in the Library toolbar, or **Import into this folder…** from a folder's menu. Pick a file, check the preview, choose the destination folder and click **Import**. The preview counts tags and links with the other contents. Nothing is added until you confirm. Imported folders and workspaces are new copies; a name already in use gets a suffix such as ` 2`. Workspaces stay closed until you open them, and their sessions start signed out. Imported findings start unsent and keep their active or archived status.
+
+Imported tags merge with yours by name, ignoring case. Your existing tags and namespaces keep their colours and exclusivity; missing ones are added with the file's settings. If one of your namespaces is exclusive and an imported item has more than one of its values, the item keeps the first one. The preview lists each tag that will not be imported, under **Not imported**, with the item that loses it.
+
+An unreadable file, invalid content or an unsupported version adds nothing to the Library. For an unsupported version, Lookover names the file's version and the supported version. See the [workspace file format](workspace-file.md) for the fields and limits.
+
 ## Browser sessions
 
 In **+ Pane**, pick an existing session to share its sign-in and site data. Choose **New session** to start signed out. Leave the new session name blank to use the pane label. A workspace or folder duplicate copies its session names and colours and shares the original Chromium partitions, so logins carry over. Lookover does not save passwords.
@@ -102,7 +114,7 @@ The **Columns**, **Grid**, and **Focus** presets are in **Layout**. Columns arra
 
 Each workspace retains its split tree, separator sizes, pane widths, current pane, and parking. Existing layouts and hidden panes migrate automatically. Layout and parking never reload a live guest. Ordinary navigation does not change the saved start URL.
 
-The session colour appears in each of its panes' app-bar chips, page edges and finding markers. The palette, in order, is blue `#82bdff`, orange `#ffb37a`, violet `#c9b3ff`, green `#7fdcaa`, pink `#ff9fc6`, yellow `#f2d675`. New sessions take the first unused colour, wrapping after all six. Colours are not exported. Removed or unassociated panes use a neutral finding marker.
+The session colour appears in each of its panes' app-bar chips, page edges and finding markers. The palette, in order, is blue `#82bdff`, orange `#ffb37a`, violet `#c9b3ff`, green `#7fdcaa`, pink `#ff9fc6`, yellow `#f2d675`. New sessions take the first unused colour, wrapping after all six. Workspace files retain session colours; findings batch exports do not include them. Removed or unassociated panes use a neutral finding marker.
 
 **Findings** collapses the 300px rail to a 44px strip with expand, unsent count, **+ Note**, and **Copy for agent**. The expanded rail has compact dropdown filters and all card/selection/archive actions. The Copy tooltip explains selection/default-send scope. **Toolbars** hides/shows the one-row pane toolbars. A **Show top bar** control remains reachable while the app bar is hidden.
 
@@ -192,4 +204,4 @@ Guest pages have no Node integration, use context isolation and sandboxing, and 
 
 Agents can see session names on ordinary pane-associated findings, but get no partition keys, browser data or page control. Finding URLs omit queries and fragments; captured text, attributes, titles and input values stay out of agent finding fields. Sensitive-path findings include only reviewer notes, finding identifiers and activity/state. Screenshots are sent unmasked and can show anything visible on the page, including typed values. Avoid annotating sensitive screens or add them to **Sensitive paths**. Never place secrets in review notes, workspace info or pane context.
 
-No synced navigation, agent execution or workspace import/export is included. Frames can be selected as outer elements. Picking and Locate cannot inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).
+No synced navigation or agent execution is included. Frames can be selected as outer elements. Picking and Locate cannot inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).

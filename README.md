@@ -4,6 +4,7 @@ A small desktop workspace for reviewing live web pages with coding agents.
 
 - Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Use named sessions to share a sign-in across panes or keep cookies and site storage separate.
 - Keep pane layouts, bookmarks, project info and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
+- Share a workspace or folder as a `.lookover` file. Preview before importing; browser sessions start signed out, and findings and screenshots are opt-in.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
 - Tag findings, panes and workspaces with plain or namespaced tags such as `flaky` or `severity:high`. Exclusive namespaces keep one value per item. Filter and sort by tag; hand-offs and agent reads include tag names.
@@ -98,7 +99,7 @@ bun run dist --mac --arm64
 bun run dist --mac --arm64 --x64
 ```
 
-`out/` and `dist/` are ignored. `electron-builder.yml` owns platform targets, icon paths, ad-hoc signing and the output allowlist. Production dependencies (Zod and the official MCP SDK) are packaged with the app; build/test tooling is not. The app uses the [L of tiles icon](docs/design/app-icon/README.md#adopting-it). To regenerate its platform assets from the SVG sources, run `sh build/generate-icons.sh`.
+`out/` and `dist/` are ignored. `electron-builder.yml` owns platform targets, icon paths, ad-hoc signing and the output allowlist. Production dependencies (Zod, fflate and the official MCP SDK) are packaged with the app; build/test tooling is not. The app uses the [L of tiles icon](docs/design/app-icon/README.md#adopting-it). To regenerate its platform assets from the SVG sources, run `sh build/generate-icons.sh`.
 
 ## Release process
 

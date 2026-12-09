@@ -80,12 +80,13 @@ const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()
 }).strict()
 // Stored findings omit `links` when they have none. Old state therefore loads with no links.
-const findingLinks = z.array(z.object({
-  id: paneId, url: z.string().max(LINK_URL_LIMIT), label: z.string().min(1).max(LINK_LABEL_LIMIT).optional()
-}).superRefine((link, ctx) => {
+const findingLink = z.object({ url: z.string().max(LINK_URL_LIMIT), label: z.string().min(1).max(LINK_LABEL_LIMIT).optional() })
+function validLink(link: z.infer<typeof findingLink>, ctx: z.RefinementCtx): void {
   const problem = linkProblem(link)
   if (problem) ctx.addIssue({ code: 'custom', message: problem })
-})).min(1).max(LINK_LIMIT).refine(links => new Set(links.map(link => link.id)).size === links.length, 'Duplicate link IDs.').optional()
+}
+const findingLinks = z.array(findingLink.extend({ id: paneId }).superRefine(validLink))
+  .min(1).max(LINK_LIMIT).refine(links => new Set(links.map(link => link.id)).size === links.length, 'Duplicate link IDs.').optional()
 const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags, links: findingLinks })
 const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags, links: findingLinks })
 export const chromeSchema = z.object({
@@ -99,12 +100,12 @@ export const chromeSchema = z.object({
   workspaceChord: z.string().refine(validWorkspaceChord, 'This shortcut is reserved or unsupported.').default(defaultWorkspaceChord)
 })
 const tileLeaf = z.object({ paneId })
-function tileSchema(depth: number): z.ZodType<Tile> {
-  if (!depth) return tileLeaf
-  const child = z.lazy(() => tileSchema(depth - 1))
-  return z.union([tileLeaf, z.object({
-    axis: z.enum(['x', 'y']), ratio: z.number().gt(0).lt(1), first: child, second: child
-  })])
+function tileSchema(depth: number, strict = false): z.ZodType<Tile> {
+  const leaf = strict ? tileLeaf.strict() : tileLeaf
+  if (!depth) return leaf
+  const child = z.lazy(() => tileSchema(depth - 1, strict))
+  const split = z.object({ axis: z.enum(['x', 'y']), ratio: z.number().gt(0).lt(1), first: child, second: child })
+  return z.union([leaf, strict ? split.strict() : split])
 }
 const tilingSchema = z.object({
   root: tileSchema(LIVE_PANE_LIMIT - 1).nullable(), current: paneId.nullable(), maximised: paneId.nullable()
@@ -235,6 +236,25 @@ function validFolders(folders: WorkspaceFolder[]): boolean {
     for (const ancestor of ancestors) resolved.add(ancestor)
   }
   return true
+}
+
+// Share state limits and URL validation without inheriting migration defaults
+// or accepting extra fields at the portable-file boundary.
+export const workspaceFileFields = {
+  id: paneId, name, note: findingBase.note, role: legacyElementFinding.shape.role,
+  pane: paneSettings.omit({ wakeUrl: true }).extend({
+    width: paneSettings.shape.width.removeDefault(), context: paneSettings.shape.context.removeDefault()
+  }).strict(),
+  session: sessionSchema.omit({ id: true }).strict(),
+  link: linkSchema.strict(), folder: folderSchema.strict(), info: workspaceInfo,
+  tagName, colour: z.enum(roleColours), findingLink: findingLink.strict().superRefine(validLink),
+  tiling: tilingSchema.extend({ root: tileSchema(LIVE_PANE_LIMIT - 1, true).nullable() }).strict(),
+  selection: selectionSchema.extend({
+    attrs: selectionSchema.shape.attrs.unwrap().strict().optional(),
+    bbox: selectionSchema.shape.bbox.strict(),
+    viewport: selectionSchema.shape.viewport.strict()
+  }).strict(),
+  validTiling, validFolders
 }
 
 const nestedStateSchema = globalSchema.extend({

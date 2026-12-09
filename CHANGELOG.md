@@ -14,6 +14,7 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 - Card **Copy**, **Copy for agent**, **Export** and agent reads include tag names. Agents can read tags but cannot change them, even with **Read and manage**.
 - **Links on notes.** **Add link…** on a finding or general note card attaches an HTTP(S) link with an optional label; click **×** on its chip to remove it. GitHub issue and pull request links and Linear issue links show short labels such as `owner/repo#123` and `ABC-123`, worked out from the URL alone. Click a chip to open it in your system browser, or right-click it for **Open in new pane** (in the finding pane's session) and **Copy link**. Links with a username or password are refused.
 - Card **Copy**, **Copy for agent**, **Export** and agent reads include each link's URL, label and short label. Agents can read links but cannot change them.
+- Import and export `.lookover` workspace and folder files from the Library. Preview imports before creating copies with fresh, signed-out sessions. Export findings and screenshots only when selected. Workspace, pane and finding tags travel by name and merge with your tags on import; the preview lists any tag an exclusive namespace drops. Finding links and page addresses carry over as stored.
 
 ### Changed
 

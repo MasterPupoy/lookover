@@ -360,6 +360,7 @@ function openNewPage(label: string, url: string, sessionId?: string, near?: stri
 const library = createLibrary({
   getState: () => state,
   change: changeLibrary,
+  status,
   beforeOpen: closeMenus,
   showFindings: scope => setFindingScope(scope, true),
   currentUrl: () => {

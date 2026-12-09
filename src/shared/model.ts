@@ -170,9 +170,32 @@ export type ReviewEvent =
   | { kind: 'httpAuthDismissed'; id: string }
   | { kind: 'newLinkSession'; paneId: string; url: string }
 export type LinkAction = 'pane' | 'here' | 'external'
+export type WorkspaceFileScope = Extract<FindingScope, { id: string }>
+/** An imported item's value in a local exclusive namespace that lost to the item's earlier value. */
+export interface DroppedTag { item: string; tag: string; kept: string }
+export interface WorkspaceFilePreview {
+  token: string
+  kind: WorkspaceFileScope['kind']
+  name: string
+  folders: number
+  workspaces: number
+  panes: number
+  sessions: number
+  findings: number
+  screenshots: number
+  tags: number
+  newTags: number
+  links: number
+  droppedTags: DroppedTag[]
+}
+export type WorkspaceFileResult<T> = { ok: true; value: T } | { ok: false; error: string }
+
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
   changeWorkspace(command: WorkspaceCommand, revision: number): Promise<AppState>
+  exportWorkspaceFile(scope: WorkspaceFileScope, includeFindings: boolean): Promise<WorkspaceFileResult<string | null>>
+  previewImport(): Promise<WorkspaceFileResult<WorkspaceFilePreview | null>>
+  commitImport(token: string, destinationFolderId: string | null): Promise<WorkspaceFileResult<string>>
   savePanes(panes: Array<Omit<Pane, 'session'> & { session: string | null }>, revision: number, tiling?: Tiling, newSessionName?: string): Promise<AppState>
   saveChrome(chrome: ChromeState): Promise<AppState>
   saveTiling(tiling: Tiling, revision: number): Promise<AppState>

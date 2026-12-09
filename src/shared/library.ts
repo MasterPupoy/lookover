@@ -20,7 +20,7 @@ export function folderPath(folders: WorkspaceFolder[], folderId: string | null):
   return names.reverse().join(' / ')
 }
 
-function descendantFolderIds(folders: WorkspaceFolder[], root: string): Set<string> {
+export function folderDescendantIds(folders: WorkspaceFolder[], root: string): Set<string> {
   const children = new Map<string, string[]>()
   for (const folder of folders) {
     if (folder.parentId === null) continue
@@ -35,7 +35,7 @@ function descendantFolderIds(folders: WorkspaceFolder[], root: string): Set<stri
 }
 
 export function folderWorkspaces(state: Pick<AppState, 'folders' | 'workspaces'>, folderId: string): Workspace[] {
-  const ids = descendantFolderIds(state.folders, folderId)
+  const ids = folderDescendantIds(state.folders, folderId)
   return state.workspaces.filter(workspace => workspace.folderId !== null && ids.has(workspace.folderId))
 }
 
@@ -109,7 +109,7 @@ function requireFolder(state: Pick<AppState, 'folders'>, id: string | null): Wor
   return item
 }
 
-function mapLayout(tiling: Tiling, ids: Map<string, string>): Tiling {
+export function mapLayout(tiling: Tiling, ids: ReadonlyMap<string, string>): Tiling {
   const mapTile = (tile: Tile): Tile => 'paneId' in tile ? { paneId: ids.get(tile.paneId)! }
     : { ...tile, first: mapTile(tile.first), second: mapTile(tile.second) }
   return {
@@ -226,7 +226,7 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
       const root = requireFolder(state, command.id)!
       const copies = new Map<string, string>()
       const byId = new Map(folders.map(folder => [folder.id, folder]))
-      const cloned = [...descendantFolderIds(folders, root.id)].map(sourceId => {
+      const cloned = [...folderDescendantIds(folders, root.id)].map(sourceId => {
         const source = byId.get(sourceId)!
         const id = effects.id()
         copies.set(sourceId, id)

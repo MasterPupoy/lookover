@@ -155,7 +155,7 @@ Switching parks live panes. Up to 16 panes can stay live across all workspaces; 
 
 Folder overviews list their workspaces with pane and active/unsent findings counts. The findings rail and its existing Copy for agent and Export batch actions scope to the workspace or folder. Deleting a workspace removes its pane setup and saved links and closes its running panes. Keep its notes and screenshots under **Unfiled notes**, or permanently delete them. Site data and existing exports remain untouched.
 
-Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model. Workspace file import/export and its management-menu item are out of scope.
+Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model.
 
 Status: implemented. See [local use](../local-use.md#workspaces-and-folders) and the [capability checklist](../capabilities.md#workspaces-and-folders) for operation and automated proof.
 
@@ -182,7 +182,7 @@ Agents never get access to credentials or input values as fields, cookies, live 
 
 > Remember approvals across restarts instead (revocable in More › Agents)
 
-Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agent-created findings, credential storage, workspace import/export and cloud services are out of scope.
+Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agent-created findings, credential storage and cloud services are out of scope.
 
 Existing intent (operator, 2026-12-04):
 
@@ -251,6 +251,17 @@ Decisions:
 - **Hand-off shape.** Copy, Copy for agent, Export JSON and agent reads carry `{url, label?, shortLabel?}`, never link IDs. Markdown lists them under `Links:` as `label (short label): URL`. Reviewer links are kept on sensitive-path findings, like the note.
 
 See [Local use](../local-use.md#links-on-notes).
+## Workspace files
+
+The operator asked for Postman-style sharing: one file that a reviewer can send to a peer, containing a workspace or a folder tree with pane setup, layout, saved links and Info. Session names and colours carry over, but browser partitions and logins never do. Findings and screenshots are optional and off by default. Reviewer-written text is exported as written; Lookover does not scan it for secrets.
+
+Import previews the contents and destination before making changes. It always creates separate, closed workspaces and new sessions. Name clashes add a numeric suffix. It never opens guests or merges with an existing workspace. Findings come in unsent and keep their archive flag.
+
+The [file format](../workspace-file.md) uses strict per-version schemas. Version 1 was extended with tags and finding links before its first release, so it remains version 1. After a version ships, new fields or meanings require a new version and explicit parser support. Unsupported versions fail before anything is imported.
+
+Tags travel by name, not by ID, because IDs are local to one Library. A file defines only the tags its items use, so exporting one workspace does not publish the whole registry. Import merges by name, ignoring case, and never changes an existing tag's colour or exclusivity: the receiving reviewer's registry wins. When a local exclusive namespace conflicts with the file, the item keeps the file's first value and the preview lists every dropped tag, because a silent drop would lose reviewer data without notice. Finding links travel as reviewer links and pass the same checks as **Add link…**; the agent's resolve link is agent state and stays out.
+
+Page addresses are written as stored. An earlier draft removed queries and fragments from saved links and finding URLs, but that broke Locate on imported findings and dropped addresses reviewers had saved on purpose. Findings on sensitive paths are already reduced when they are captured, and the export dialog says that page addresses are exported as written.
 
 ## Backlog (not scheduled)
 
@@ -263,7 +274,7 @@ Raw (2026-12-04):
 Interpretation, to be confirmed before building:
 
 - **Workspaces:** see the [sixth slice](#sixth-slice-workspaces); no longer backlog.
-- **Import/export (Postman-style):** a workspace or folder exports to one file (structure, links, pane setup, notes; never cookies or credentials) that a peer can import.
+- **Import/export (Postman-style):** see [Workspace files](#workspace-files); no longer backlog.
 
 Raw (2026-12-04):
 

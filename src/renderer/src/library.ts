@@ -1,7 +1,7 @@
 import { findingStage } from '../../shared/agent-findings'
 import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope, sessionDataShared } from '../../shared/library'
 import { pageUrl, safeResumeUrl } from '../../shared/logic'
-import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type RoleColour, type SavedLink, type Session, type TagCondition, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type RoleColour, type SavedLink, type Session, type TagCondition, type Workspace, type WorkspaceCommand, type WorkspaceFileScope, type WorkspaceFolder } from '../../shared/model'
 import { conditionExists, matchesTags, tagNames } from '../../shared/tags'
 import type { TagUI } from './tags'
 import './library.css'
@@ -9,6 +9,7 @@ import './library.css'
 type LibraryOptions = {
   getState: () => AppState
   change: (command: WorkspaceCommand) => Promise<AppState>
+  status: (message: string) => void
   beforeOpen: () => void
   showFindings: (scope: FindingScope) => void
   currentUrl: () => string | undefined
@@ -184,13 +185,13 @@ export function createLibrary(options: LibraryOptions): {
     surface.error.textContent = message
     surface.error.hidden = false
   }
-  async function submit(surface: Surface, command: WorkspaceCommand, done: () => void): Promise<void> {
+  async function submitAction(surface: Surface, action: () => Promise<void>, done: () => void): Promise<void> {
     if (busy) return
     busy = true
     surface.error.hidden = true
     surface.dialog.setAttribute('aria-busy', 'true')
     try {
-      await change(command)
+      await action()
     } catch (error) {
       showError(surface, error instanceof Error ? error.message : 'The workspace change failed.')
       return
@@ -200,6 +201,9 @@ export function createLibrary(options: LibraryOptions): {
     }
     done()
     refresh()
+  }
+  function submit(surface: Surface, command: WorkspaceCommand, done: () => void): Promise<void> {
+    return submitAction(surface, async () => { await change(command) }, done)
   }
   function accept(surface: Surface, form: HTMLFormElement, label: string, action: () => void, cls = 'primary'): void {
     form.id = `${surface.dialog.id}-form`
@@ -417,7 +421,8 @@ export function createLibrary(options: LibraryOptions): {
     const manageTags = button('Tags…', () => tags.openManager())
     manageTags.setAttribute('aria-label', 'Manage tags')
     manageTags.setAttribute('aria-haspopup', 'dialog')
-    toolbar.append(button('New workspace', () => createWorkspace(null)), button('New folder', () => newFolder(null)))
+    toolbar.append(button('New workspace', () => createWorkspace(null)), button('New folder', () => newFolder(null)),
+      button('Import…', () => { void chooseImport(null) }))
     surface.dialog.querySelector('h2')?.after(toolbar)
     const search = searchInput('workspace-library-search', 'Search the Library', 'Find a workspace, folder or link')
     const tree = el('div', 'lo-ws-tree')
@@ -563,7 +568,9 @@ export function createLibrary(options: LibraryOptions): {
           name.setAttribute('aria-label', folder.name)
           name.setAttribute('aria-description', countText(total, 'workspace'))
           name.append(el('span', 'lo-ws-truncate', folder.name), el('small', 'lo-ws-row-detail', String(total)))
-          row.append(toggle, name)
+          const manage = namedButton('⋯', `Manage folder ${folder.name}`, () => manageFolder(folder, manage))
+          manage.dataset.wsFocus = `manage-folder:${folder.id}`
+          row.append(toggle, name, manage)
           dropTarget(row, folder.id)
           item.append(row)
           if (children) item.append(children)
@@ -918,17 +925,114 @@ export function createLibrary(options: LibraryOptions): {
     show(surface, input)
   }
 
+  function exportFile(scope: WorkspaceFileScope, name: string): void {
+    const surface = makeSurface('workspace-file-export', `Export ${scope.kind}`)
+    const form = el('form', 'lo-ws-form')
+    const included = el('ul', 'lo-ws-file-list')
+    for (const detail of ['Pane names, start URLs, context and widths', 'Layout and parked panes', 'Saved links, workspace info, session names and colours', 'Workspace and pane tags'])
+      included.append(el('li', '', detail))
+    if (scope.kind === 'folder') included.append(el('li', '', 'This folder and its subfolders and workspaces'))
+    const include = el('input')
+    include.type = 'checkbox'
+    const choice = el('label', 'lo-ws-check')
+    const count = inScope(getState(), scope).length
+    choice.append(include, el('span', '', `Include findings and screenshots (${countText(count, 'finding')})`))
+    form.append(el('strong', 'lo-ws-file-name', name), el('p', 'lo-ws-caption', 'Always included'), included, choice,
+      el('p', 'lo-ws-warning', 'Page addresses, pane context, workspace info and notes are exported as written; logins are never exported.'))
+    surface.body.append(form)
+    accept(surface, form, 'Choose save location…', () => {
+      let saved: string | null = null
+      void submitAction(surface, async () => {
+        const result = await window.review.exportWorkspaceFile(scope, include.checked)
+        if (!result.ok) throw new Error(result.error)
+        saved = result.value
+      }, () => {
+        if (saved === null) return
+        dismiss(surface, false)
+        options.status(`Workspace file saved to ${saved}`)
+      })
+    })
+    show(surface)
+  }
+
+  async function chooseImport(destination: string | null): Promise<void> {
+    if (busy) return
+    busy = true
+    try {
+      const result = await window.review.previewImport()
+      if (!result.ok) throw new Error(result.error)
+      if (!result.value) return
+      const preview = result.value
+      const surface = makeSurface('workspace-file-import', 'Preview workspace import')
+      const form = el('form', 'lo-ws-form')
+      const details = [countText(preview.folders, 'folder'), countText(preview.workspaces, 'workspace'),
+        countText(preview.panes, 'pane'), countText(preview.sessions, 'session'),
+        countText(preview.findings, 'finding'), countText(preview.screenshots, 'screenshot'),
+        countText(preview.tags, 'tag'), countText(preview.links, 'link')]
+      const select = folderSelect(getState().folders, destination)
+      form.append(el('strong', 'lo-ws-file-name', preview.name), el('p', 'lo-ws-caption', 'Will create'),
+        el('p', 'lo-ws-box', details.join(' · ')), field('Destination folder', select),
+        el('p', 'lo-ws-muted', `Existing items stay unchanged. If a name is already in use, Lookover adds a number.${
+          preview.tags ? ` Tags merge with yours by name${preview.newTags ? `; ${countText(preview.newTags, 'new tag')} will be added` : ''}.` : ''}`))
+      if (preview.droppedTags.length) {
+        const dropped = el('ul', 'lo-ws-file-list')
+        dropped.setAttribute('aria-label', 'Tags that will not be imported')
+        for (const { item, tag, kept } of preview.droppedTags) dropped.append(el('li', '', `${item} loses ${tag} and keeps ${kept}.`))
+        form.append(el('p', 'lo-ws-caption', 'Not imported'),
+          el('p', 'lo-ws-muted', 'Your tags make these namespaces exclusive, so each item keeps its first value from the file.'), dropped)
+      }
+      form.append(el('p', 'lo-ws-warning', 'Every session starts signed out. Imported workspaces stay closed until you open them.'))
+      surface.body.append(form)
+      accept(surface, form, 'Import', () => {
+        let imported: string
+        void submitAction(surface, async () => {
+          const result = await window.review.commitImport(preview.token, select.value || null)
+          if (!result.ok) throw new Error(result.error)
+          imported = result.value
+        }, () => { dismiss(surface, false); options.status(`Imported ${imported}.`) })
+      })
+      show(surface, select)
+    } catch (error) {
+      const surface = makeSurface('workspace-file-error', 'Could not import workspace file')
+      surface.body.append(el('p', '', 'Nothing was added to the Library.'))
+      showError(surface, error instanceof Error ? error.message : 'The workspace file could not be opened.')
+      const done = button('Done', () => dismiss(surface), 'primary')
+      surface.footer.append(done)
+      show(surface, done)
+    } finally { busy = false }
+  }
+
+  function makeManageSurface(id: string, name: string, anchor: HTMLElement, height: number): Surface {
+    const surface = makeSurface(id, name, 'lo-ws-manage')
+    const rect = anchor.getBoundingClientRect()
+    const left = Math.max(6, rect.right + 4 + 230 <= innerWidth - 6 ? rect.right + 4 : innerWidth - 236)
+    surface.dialog.style.left = `${left}px`
+    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - height))}px`
+    return surface
+  }
+  function manageFolder(folder: WorkspaceFolder, anchor: HTMLElement): void {
+    if (busy) return
+    const surface = makeManageSurface('workspace-folder-manage', folder.name, anchor, 140)
+    const actions = el('div', 'lo-ws-actions')
+    const exportButton = button('Export…', () => {
+      dismiss(surface, false)
+      exportFile({ kind: 'folder', id: folder.id }, folder.name)
+    })
+    actions.append(exportButton, button('Import into this folder…', () => {
+      dismiss(surface, false)
+      void chooseImport(folder.id)
+    }))
+    surface.body.append(actions)
+    show(surface, exportButton)
+  }
+
   function manageWorkspace(id: string, anchor: HTMLElement): void {
     if (busy) return
     const state = getState()
     const workspace = state.workspaces.find(item => item.id === id)
     if (!workspace) return
     const origin = top()
-    const surface = makeSurface('workspace-manage', workspace.name, 'lo-ws-manage')
-    const rect = anchor.getBoundingClientRect()
-    const left = Math.max(6, rect.right + 4 + 230 <= innerWidth - 6 ? rect.right + 4 : innerWidth - 236)
-    surface.dialog.style.left = `${left}px`
-    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - 352))}px`
+    const surface = makeManageSurface('workspace-manage', workspace.name, anchor, 385)
     const actions = el('div', 'lo-ws-actions')
     const next = (action: () => void): (() => void) => () => { dismiss(surface, false); action() }
     const running = state.liveWorkspaceIds.includes(id)
@@ -941,6 +1045,7 @@ export function createLibrary(options: LibraryOptions): {
       open,
       button('Info…', next(() => showInfo(id))),
       button('Sessions…', next(() => showSessions(id))),
+      button('Export…', next(() => exportFile({ kind: 'workspace', id }, workspace.name))),
       button('Rename', next(() => namePrompt('workspace-rename', 'Rename workspace', 'Workspace name', workspace.name, 'Rename', name => ({ kind: 'rename', id, name })))),
       button('Tags…', next(() => tags.openPicker({ kind: 'workspace', id }, anchor, workspace.name))),
       button('Duplicate', next(() => namePrompt('workspace-duplicate', 'Duplicate workspace', 'Workspace name', `${workspace.name} copy`, 'Duplicate', name => ({ kind: 'duplicate', id, name }), duplicateWarning))),

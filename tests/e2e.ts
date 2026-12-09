@@ -11,6 +11,7 @@ import { tileIds } from '../src/shared/tiling'
 import { assertGuestIsolation, assertLocalRequests, listenForGuestPreferences, proofFixture, withSelfSignedFixture } from './e2e-boundaries'
 import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
 import { proveWorkspaces } from './e2e-workspaces'
+import { proveWorkspaceFiles } from './e2e-workspace-files'
 import { proveAgents } from './e2e-agents'
 import { proveSessions } from './e2e-sessions'
 import { proveLocate, relocateFixture, type RelocateVariant } from './e2e-relocate'
@@ -1633,6 +1634,22 @@ async function runLinkProof(): Promise<void> {
   await application!.close(); application = undefined
 }
 
+async function runWorkspaceFileProof(): Promise<void> {
+  if (application) { await application.close(); application = undefined }
+  const data = join(userData, 'workspace-files')
+  await launch(data)
+  await proveWorkspaceFiles({
+    page: () => page, app: () => application!, data,
+    taggedData: join(userData, 'workspace-files-tagged'), freshData: join(userData, 'workspace-files-fresh'),
+    base, addPaneAt, guestIds, waitRole, annotate,
+    relaunch: async next => {
+      await application!.close(); application = undefined
+      await launch(next)
+    }
+  })
+  await application!.close(); application = undefined
+}
+
 async function proveReviewFixtures(): Promise<void> {
   if (process.argv.includes('--tags')) return runTagProof()
   if (process.argv.includes('--links')) return runLinkProof()
@@ -1641,10 +1658,12 @@ async function proveReviewFixtures(): Promise<void> {
   const onlyAgents = process.argv.includes('--agents')
   const onlyHttpAuth = process.argv.includes('--http-auth')
   const onlyLoadFailure = process.argv.includes('--load-failure')
-  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await proveExistingFixture()
-  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyLoadFailure) await proveHttpAuth()
-  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveGuestLoadFailure()
-  if (!onlySessions && !onlyHttpAuth && !onlyLoadFailure && (!onlyAgents || onlyWorkspaces)) {
+  const onlyWorkspaceFiles = process.argv.includes('--workspace-files')
+  const all = !onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure && !onlyWorkspaceFiles
+  if (all) await proveExistingFixture()
+  if (all || onlyHttpAuth) await proveHttpAuth()
+  if (all || onlyLoadFailure) await proveGuestLoadFailure()
+  if (all || onlyWorkspaces) {
     const workspacesData = join(userData, 'workspace-library')
     await launch(workspacesData)
     await proveWorkspaces({
@@ -1657,7 +1676,7 @@ async function proveReviewFixtures(): Promise<void> {
     })
     await application!.close(); application = undefined
   }
-  if (!onlySessions && !onlyHttpAuth && !onlyLoadFailure && (!onlyWorkspaces || onlyAgents)) {
+  if (all || onlyAgents) {
     const agentData = join(userData, 'agent-access')
     await launch(agentData)
     await proveAgents({
@@ -1669,7 +1688,7 @@ async function proveReviewFixtures(): Promise<void> {
       }
     })
   }
-  if (onlySessions || (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure)) {
+  if (all || onlySessions) {
     if (application) { await application.close(); application = undefined }
     const data = join(userData, 'named-sessions')
     await launch(data)
@@ -1679,10 +1698,11 @@ async function proveReviewFixtures(): Promise<void> {
       launch: () => launch(data)
     })
   }
-  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) {
+  if (all) {
     await runTagProof()
     await runLinkProof()
   }
+  if (all || onlyWorkspaceFiles) await runWorkspaceFileProof()
 }
 
 try {

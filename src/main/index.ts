@@ -16,7 +16,8 @@ import { applyLinkCommand, linkUrl } from '../shared/links'
 import { applyTagCommand, tagNames } from '../shared/tags'
 import { addTile, retainTiles, type Tiling } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
-import { productName } from '../../package.json'
+import { registerWorkspaceFiles } from './workspace-file-ipc'
+import { productName, version } from '../../package.json'
 import windowIcon from '../../build/icons/256x256.png?asset'
 
 app.setName(productName)
@@ -600,6 +601,10 @@ async function start(): Promise<void> {
     return net.fetch(pathToFileURL(join(captureDir, filename)).href)
   })
   handle('review:load', async () => ({ state, guestPreload: pathToFileURL(guestPreload).href, userData: root }))
+  registerWorkspaceFiles(handle, {
+    host: () => window, state: () => state, save: persist, publish: state => notify({ kind: 'state', state }),
+    captureDir, version
+  })
   const requireAgentServer = (): AgentServer => {
     if (!agents) throw new Error('Local agent access is unavailable.')
     return agents
