@@ -15,6 +15,7 @@ import { proveAgents } from './e2e-agents'
 import { proveSessions } from './e2e-sessions'
 import { proveLocate, relocateFixture, type RelocateVariant } from './e2e-relocate'
 import { proveTags } from './e2e-tags'
+import { proveLinks } from './e2e-links'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const authUser = 'reviewer'
@@ -1618,8 +1619,23 @@ async function runTagProof(): Promise<void> {
   await application!.close(); application = undefined
 }
 
+async function runLinkProof(): Promise<void> {
+  if (application) { await application.close(); application = undefined }
+  const data = join(userData, 'links')
+  await launch(data)
+  await proveLinks({
+    page: () => page, app: () => application!, base, addPaneAt, guestIds, waitRole, annotate,
+    relaunch: async () => {
+      await application!.close(); application = undefined
+      await launch(data)
+    }
+  })
+  await application!.close(); application = undefined
+}
+
 async function proveReviewFixtures(): Promise<void> {
   if (process.argv.includes('--tags')) return runTagProof()
+  if (process.argv.includes('--links')) return runLinkProof()
   const onlySessions = process.argv.includes('--sessions')
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
@@ -1663,7 +1679,10 @@ async function proveReviewFixtures(): Promise<void> {
       launch: () => launch(data)
     })
   }
-  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await runTagProof()
+  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) {
+    await runTagProof()
+    await runLinkProof()
+  }
 }
 
 try {

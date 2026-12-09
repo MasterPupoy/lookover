@@ -3,7 +3,8 @@ import { agentCursorSchema, findingAgentFields } from './agent-schema'
 import { nextRoleColour, redactSensitiveFinding, safeResumeUrl } from './logic'
 import { elementSchema, pageUrlSchema as url, pathsSchema } from './element-schema'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
-import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type Pane, type TagCommand, type WorkspaceCommand, type WorkspaceFolder } from './model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type LinkCommand, type Pane, type TagCommand, type WorkspaceCommand, type WorkspaceFolder } from './model'
+import { LINK_LABEL_LIMIT, LINK_LIMIT, LINK_URL_LIMIT, linkProblem } from './links'
 import { emptyTagRegistry, ITEM_TAG_LIMIT, itemTagsProblem, registryProblem, tagNameProblem } from './tags'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
 import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
@@ -78,8 +79,15 @@ const legacyElementFinding = selectionSchema.extend({
 const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()
 }).strict()
-const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags })
-const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags })
+// Stored findings omit `links` when they have none. Old state therefore loads with no links.
+const findingLinks = z.array(z.object({
+  id: paneId, url: z.string().max(LINK_URL_LIMIT), label: z.string().min(1).max(LINK_LABEL_LIMIT).optional()
+}).superRefine((link, ctx) => {
+  const problem = linkProblem(link)
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})).min(1).max(LINK_LIMIT).refine(links => new Set(links.map(link => link.id)).size === links.length, 'Duplicate link IDs.').optional()
+const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags, links: findingLinks })
+const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags, links: findingLinks })
 export const chromeSchema = z.object({
   sidebarHidden: z.boolean().default(false),
   topBarHidden: z.boolean().default(false),
@@ -173,6 +181,13 @@ export const tagCommandSchema: z.ZodType<TagCommand> = z.discriminatedUnion('kin
   z.strictObject({ kind: z.literal('editTag'), id: paneId, name: tagText, colour: tagColourSchema }),
   z.strictObject({ kind: z.enum(['deleteTag', 'deleteNamespace']), id: paneId, uses: tagUses })
 ])
+
+// Domain rules (URL scheme, credentials, limits) are applied by `applyLinkCommand` with reviewer-facing messages.
+export const linkCommandSchema: z.ZodType<LinkCommand> = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('add'), findingId: z.uuid(), url: z.string().max(8192), label: z.string().max(1000).optional() }),
+  z.strictObject({ kind: z.literal('remove'), findingId: z.uuid(), linkId: paneId })
+])
+export const findingLinkActionSchema = z.enum(['open', 'copy'])
 
 const globalSchema = z.object({
   revision: z.number().int().nonnegative().default(0), sensitivePaths: pathsSchema,

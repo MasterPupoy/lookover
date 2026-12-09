@@ -234,6 +234,24 @@ Decisions:
 
 See [Local use](../local-use.md#tags).
 
+## Links on notes
+
+Operator request (relayed, verbatim):
+
+> Links on notes. Reviewers can add any number of links to a finding or general note (for example the Linear or GitHub ticket created for it), with an optional label, and remove them. HTTP(S) only, no credentials in URLs. Show them on the card; clicking opens in the system browser by default (the existing right-click choices may apply). Recognise GitHub issue/PR and Linear issue URLs and show a short label such as `owner/repo#123` or `ABC-123` from the URL alone, with no network calls. Include links in Copy for agent, Export and agent reads. The existing agent resolve link stays as it is and is shown alongside.
+
+Decisions:
+
+- **Stored on the finding.** Element findings and general notes have an optional `links` array of `{id, url, label?}`, omitted when empty, so older state loads with no links. "Any number" is capped at 20 links per finding, URLs at 2,048 characters and labels at 120. `src/shared/links.ts` holds the rules and main applies every change through `review:links`. URLs must be HTTP(S) without a username or password; they are stored in normalised form, and labels have their whitespace collapsed. Adding a URL the finding already has is refused, because a second identical chip adds nothing.
+- **Recognition is local.** Only `github.com` issue and pull request paths and `linear.app` issue paths get a short label (`owner/repo#123`, `ABC-123`). Other hosts, including GitHub Enterprise, show their host and a shortened path. Lookover never fetches a link to label it.
+- **Opening goes through main.** A chip click sends the finding and link IDs to main, which re-validates the stored URL before `shell.openExternal` or the clipboard; the renderer never passes a URL to the OS. **Open in new pane** opens the link beside the finding's pane in that pane's session, so it shares the sign-in. It is unavailable when that pane is not open in the current workspace, because opening it elsewhere would pick a session the reviewer did not choose.
+- **Card only.** Links are added and removed on the card, not in the note editor. They are not note text, can be changed on archived findings like tags, and stay one click away instead of behind a dialog.
+- **The agent's link stays the agent's.** The resolution link keeps its data and confirm-before-open behaviour. It moves from the reply block into the link row as a dashed amber **Agent: …** chip, which the reviewer cannot remove. Agents read reviewer links in `get_finding` and `list_findings` and have no tool to change them, whatever their permission, for the same reason as tags: links are reviewer organisation. Reversing this would mean adding audited link tools under Manage.
+- **No finding history for links.** Link changes do not append finding history events, following the tags convention, which matches reviewer note edits (`saveReviewerNote` adds no event).
+- **Hand-off shape.** Copy, Copy for agent, Export JSON and agent reads carry `{url, label?, shortLabel?}`, never link IDs. Markdown lists them under `Links:` as `label (short label): URL`. Reviewer links are kept on sensitive-path findings, like the note.
+
+See [Local use](../local-use.md#links-on-notes).
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):

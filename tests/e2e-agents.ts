@@ -8,6 +8,7 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
 import type { ElectronApplication, Page } from 'playwright'
 import type { AgentConfig, FindingEvent, FindingState } from '../src/shared/agent-types'
 import type { AppState, WorkspaceInfo } from '../src/shared/model'
+import { linkDisplay } from '../src/shared/links'
 
 interface Fixture {
   page(): Page
@@ -465,7 +466,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     await loc('#filter-archive').selectOption('all')
     await card(resolved.id).getByText(reply, { exact: true }).scrollIntoViewIfNeeded()
     await card(resolved.id).getByText('Resolved', { exact: true }).waitFor()
-    assert.equal(await card(resolved.id).getByRole('button', { name: `Open link · ${new URL(link).hostname}`, exact: true }).getAttribute('title'), link)
+    // The resolve link sits in the card's link row, marked as the agent's.
+    assert.equal(await card(resolved.id).locator('.finding-links').getByRole('button', { name: `Agent: ${linkDisplay({ url: link })}`, exact: true }).getAttribute('title'), link)
     await card(taken.id).getByText(/Taken/).first().waitFor()
     await card(archived.id).getByRole('button', { name: 'Restore', exact: true }).waitFor()
     await shot('01-connected-default')

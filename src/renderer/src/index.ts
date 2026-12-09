@@ -1,5 +1,5 @@
 import './style.css'
-import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type TagCommand, type TagCondition, type WorkspaceCommand } from '../../shared/model'
+import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type LinkCommand, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type TagCommand, type TagCondition, type WorkspaceCommand } from '../../shared/model'
 import { copyPane, findingsToSend, isSensitive, matchesFinding, pageUrl } from '../../shared/logic'
 import { locateResultSchema } from '../../shared/element-schema'
 import { sameLocatePage } from '../../shared/locate'
@@ -10,9 +10,11 @@ import { findingScopeLabel, folderPath, inScope, LIVE_PANE_LIMIT, livePaneCount 
 import { findingStage, recentResolution } from '../../shared/agent-findings'
 import type { NoteConflictChoice } from '../../shared/agent-types'
 import { createAgentUI } from './agents'
+import { createLinkUI } from './links'
 import { createLibrary } from './library'
 import { createTagUI } from './tags'
 import { conditionExists, matchesTags, sortByNamespace } from '../../shared/tags'
+import { linkDisplay } from '../../shared/links'
 
 declare global { interface Window { review: ReviewAPI } }
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -218,6 +220,30 @@ function changeTags(command: TagCommand): Promise<AppState> {
   return operation
 }
 const tagUI = createTagUI({ getState: () => state, change: changeTags })
+function changeLinks(command: LinkCommand): Promise<AppState> {
+  const operation = actions.then(async () => {
+    const next = await api.changeLinks(command)
+    applyState(next)
+    return next
+  })
+  actions = operation.then(() => undefined, () => undefined)
+  return operation
+}
+// Link sessions follow the finding's pane, which must be open in the current workspace.
+function linkPaneUnavailable(finding: Finding): string | undefined {
+  if (!finding.paneId) return 'This note has no pane, so there is no session to use.'
+  if (finding.workspaceId === state.activeWorkspaceId && state.panes.some(pane => pane.id === finding.paneId)) return undefined
+  return knownPanes.has(finding.paneId) ? 'Open this finding’s workspace to use its pane’s session.' : 'The finding’s pane was removed.'
+}
+const linkUI = createLinkUI({
+  api, act, status, button, closeMenus, positionMenu, change: changeLinks, label: findingLabel,
+  paneUnavailable: linkPaneUnavailable,
+  openInPane(finding, link) {
+    const pane = !linkPaneUnavailable(finding) && state.panes.find(item => item.id === finding.paneId)
+    if (pane) openNewPage(linkDisplay(link).slice(0, 120), link.url, pane.session, pane.id)
+  },
+  agentChip: agents.agentLinkChip
+})
 async function navigatePane(id: string, url: string): Promise<void> {
   const view = views.get(id)
   if (!view || !state.panes.some(pane => pane.id === id)) throw new Error('This pane is no longer available.')
@@ -322,13 +348,13 @@ function openSavedLink(link: SavedLink, paneId = state.tiling.current ?? undefin
   goTo(paneId)
   act(() => navigatePane(paneId, pageUrl(link.url)))
 }
-function openNewPage(label: string, url: string, sessionId?: string): void {
+function openNewPage(label: string, url: string, sessionId?: string, near?: string): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
   act(async () => {
     const id = crypto.randomUUID()
     applyState(await api.savePanes([
       ...state.panes, { id, session: sessionId ?? null, label, startUrl: url, context: '', width: 'fill' }
-    ], state.revision, addTile(state.tiling, workspaceBounds(), id), sessionId ? undefined : label))
+    ], state.revision, addTile(state.tiling, workspaceBounds(), id, near), sessionId ? undefined : label))
   })
 }
 const library = createLibrary({
@@ -1611,6 +1637,8 @@ function renderQueue(): void {
       card.append(context)
     }
     card.append(tagUI.chips(finding.tags))
+    const links = linkUI.row(finding)
+    if (links) card.append(links)
     const controls = document.createElement('div')
     controls.className = 'finding-actions'
     if (finding.kind === 'element') {
@@ -1630,6 +1658,9 @@ function renderQueue(): void {
     const tagsButton = button('Tags…', () => tagUI.openPicker({ kind: 'finding', id: finding.id }, tagsButton, findingLabel(finding)), `Tags for ${findingLabel(finding)}`)
     tagsButton.setAttribute('aria-haspopup', 'dialog')
     controls.append(tagsButton)
+    const addLink = button('Add link…', () => linkUI.openAdd(finding), `Add link to ${findingLabel(finding)}`)
+    addLink.setAttribute('aria-haspopup', 'dialog')
+    controls.append(addLink)
     if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
     if (finding.archivedAt) controls.append(
       button('Delete permanently', () => act(async () => {

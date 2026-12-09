@@ -1,6 +1,7 @@
 import { findingStage } from './agent-findings'
-import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type TagRegistry, type Workspace, type WorkspaceInfo } from './model'
+import { roleColours, type AppState, type ElementFinding, type ExportFinding, type ExportPane, type Finding, type FindingFilter, type HandoffLink, type Pane, type PaneSnapshot, type RoleColour, type Selection, type TagRegistry, type Workspace, type WorkspaceInfo } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
+import { handoffLinks } from './links'
 import { emptyTagRegistry, tagNames } from './tags'
 import { defaultWorkspaceChord } from './workspace'
 
@@ -96,7 +97,7 @@ export function minimalSelection(selection: Selection): Selection {
   }
 }
 
-export function redactSensitiveFinding(finding: ElementFinding): ElementFinding {
+export function redactSensitiveFinding<F extends ElementFinding | Extract<ExportFinding, { kind: 'element' }>>(finding: F): F {
   if (finding.screenshot !== 'skipped: sensitive path') return finding
   return {
     ...minimalSelection(finding), kind: 'element', id: finding.id, paneId: finding.paneId, role: finding.role,
@@ -108,8 +109,10 @@ export function redactSensitiveFinding(finding: ElementFinding): ElementFinding 
     ...(finding.resolution ? { resolution: finding.resolution } : {}),
     ...(finding.history ? { history: finding.history } : {}),
     ...(finding.archivedAt ? { archivedAt: finding.archivedAt } : {}),
-    ...(finding.tags ? { tags: finding.tags } : {})
-  }
+    ...(finding.tags ? { tags: finding.tags } : {}),
+    // Reviewer-written, like the note.
+    ...(finding.links ? { links: finding.links } : {})
+  } as F
 }
 
 export function screenshotName(finding: ElementFinding, index: number): string {
@@ -122,13 +125,16 @@ export function snapshotPane(workspace: Workspace, pane: Pane): PaneSnapshot {
     sessionName: workspace.sessions.find(session => session.id === pane.session)?.name }
 }
 
-/** Prepares findings for hand-off. Finding and pane `tags` hold tag names (such as `severity:high`), not registry IDs. */
-export function prepareExport(findings: Finding[], workspaces: Workspace[], registry: TagRegistry): { findings: Finding[]; panes: ExportPane[] } {
+/**
+ * Prepares findings for hand-off. Finding and pane `tags` hold tag names (such as `severity:high`), not registry IDs.
+ * Finding `links` hold the URL, the reviewer's label and any recognised short label, without link IDs.
+ */
+export function prepareExport(findings: Finding[], workspaces: Workspace[], registry: TagRegistry): { findings: ExportFinding[]; panes: ExportPane[] } {
   const owners = new Map(workspaces.map(workspace => [workspace.id, workspace]))
   const exportedPanes: ExportPane[] = []
-  const records = findings.map(original => {
+  const records = findings.map((original): ExportFinding => {
     const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
-    const { paneSnapshot, tags: tagIds, ...record } = finding
+    const { paneSnapshot, tags: tagIds, links, ...record } = finding
     if (finding.paneId) {
       const owner = finding.workspaceId === null ? undefined : owners.get(finding.workspaceId)
       const pane = owner?.panes.find(pane => pane.id === finding.paneId)
@@ -141,9 +147,19 @@ export function prepareExport(findings: Finding[], workspaces: Workspace[], regi
       entry.findingIds.push(finding.id)
     }
     const names = tagNames(registry, tagIds)
-    return names.length ? { ...record, tags: names } : record
+    const handoff = handoffLinks(links)
+    return { ...record, ...(names.length ? { tags: names } : {}), ...(handoff ? { links: handoff } : {}) }
   })
   return { findings: records, panes: exportedPanes }
+}
+
+function linkLines(links: readonly HandoffLink[] | undefined): string {
+  if (!links?.length) return ''
+  return `Links:\n${links.map(({ url, label, shortLabel }) => {
+    const name = label && shortLabel ? `${label} (${shortLabel})` : label ?? shortLabel
+    // Labels are one line already; escape backticks so a label cannot open a code fence.
+    return name ? `- ${name.replace(/`/g, '\\`')}: ${url}` : `- ${url}`
+  }).join('\n')}\n\n`
 }
 
 export function findingsByIds(findings: Finding[], ids: string[]): Finding[] {
@@ -170,7 +186,7 @@ export function matchesFinding(finding: Finding, filter: FindingFilter): boolean
   return content.some(value => value?.toLowerCase().includes(query))
 }
 
-export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string, workspaceInfo: WorkspaceInfo[] = []): string {
+export function renderMarkdown(findings: ExportFinding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string, workspaceInfo: WorkspaceInfo[] = []): string {
   const infoSection = workspaceInfo.length ? `## Workspace info\n\n${workspaceInfo.map(({ name, info, tags }) => {
     let fenceLength = 3
     for (const [run] of info.matchAll(/~{3,}/g)) fenceLength = Math.max(fenceLength, run.length + 1)
@@ -190,7 +206,7 @@ export function renderMarkdown(findings: Finding[], preparedAt: string, screensh
     const screenshot = finding.kind === 'element' ? `Screenshot: ${finding.screenshot}\n\n` : ''
     const tags = finding.tags?.length ? `Tags: ${finding.tags.join(', ')}\n\n` : ''
     const role = (finding.role || 'General note').replace(/[\r\n]/g, ' ')
-    return `## ${index + 1}. ${role}\n\n${tags}${screenshot}\`\`\`json\n${details}\n\`\`\`\n`
+    return `## ${index + 1}. ${role}\n\n${tags}${linkLines(finding.links)}${screenshot}\`\`\`json\n${details}\n\`\`\`\n`
   }).join('\n')
 }
 

@@ -1,6 +1,7 @@
 import { findingState } from './agent-findings'
 import { isSensitive, sensitivePageUrl, snapshotPane } from './logic'
 import type { AppState, Finding } from './model'
+import { handoffLinks } from './links'
 import { tagNames } from './tags'
 
 const namesOrUndefined = (names: string[]) => names.length ? names : undefined
@@ -16,7 +17,9 @@ export function agentFinding(state: AppState, finding: Finding) {
     sentAt: finding.sentAt ?? finding.exportedAt, archivedAt: finding.archivedAt,
     takenBy: finding.takenBy, resolution: finding.resolution,
     // Reviewer tag names such as `severity:high`; agents can read them but not change them.
-    tags: namesOrUndefined(tagNames(state.tagRegistry, finding.tags))
+    tags: namesOrUndefined(tagNames(state.tagRegistry, finding.tags)),
+    // Reviewer links (URL, label, recognised short label); read only for agents, like tags.
+    links: handoffLinks(finding.links)
   }
   if (sensitive) return { ...base, screenshot: 'skipped: sensitive path' as const }
   const owner = state.workspaces.find(item => item.id === finding.workspaceId)

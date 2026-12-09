@@ -159,6 +159,16 @@
     <p id="new-link-session-error" class="note-error" role="alert" hidden></p>
     <div class="actions"><button type="button" data-close="new-link-session">Cancel</button><button class="primary">Open in new session</button></div>
   </form></dialog>
+  <dialog id="link-dialog" aria-labelledby="link-dialog-heading" aria-describedby="link-dialog-target"><form id="link-form">
+    <h2 id="link-dialog-heading">Add link</h2>
+    <p id="link-dialog-target" class="hint"></p>
+    <label>URL<input id="link-url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://" required></label>
+    <label>Label (optional)<input id="link-label" maxlength="120" autocomplete="off"></label>
+    <p class="hint">GitHub issues, GitHub pull requests and Linear issues get a short label automatically.</p>
+    <p id="link-error" class="note-error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-close="link-dialog">Cancel</button><button class="primary">Add link</button></div>
+  </form></dialog>
+  <div id="link-menu" class="popup-menu link-menu" popover></div>
   <dialog id="http-auth" aria-labelledby="http-auth-heading" aria-describedby="http-auth-detail http-auth-retry http-auth-warning">
     <form id="http-auth-form" method="dialog" autocomplete="off">
       <h2 id="http-auth-heading">HTTP authentication</h2>

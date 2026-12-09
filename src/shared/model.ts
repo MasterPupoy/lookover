@@ -21,6 +21,14 @@ export type TagCommand =
   | { kind: 'editTag'; id: string; name: string; colour: RoleColour | null }
   | { kind: 'deleteTag' | 'deleteNamespace'; id: string; uses: number }
 
+// Reviewer links on findings. Stored with IDs; hand-offs and agent reads use `HandoffLink` without them.
+export interface FindingLink { id: string; url: string; label?: string }
+export interface HandoffLink { url: string; label?: string; shortLabel?: string }
+export type LinkCommand =
+  | { kind: 'add'; findingId: string; url: string; label?: string }
+  | { kind: 'remove'; findingId: string; linkId: string }
+export type FindingLinkAction = 'open' | 'copy'
+
 export interface Pane {
   id: string
   label: string
@@ -94,6 +102,8 @@ interface FindingBase extends FindingAgentFields {
   archivedAt?: string
   paneSnapshot?: PaneSnapshot
   tags?: string[]
+  // Omitted when empty, like `tags`.
+  links?: FindingLink[]
 }
 export interface ElementFinding extends Selection, FindingBase {
   kind: 'element'
@@ -107,6 +117,8 @@ export interface GeneralFinding extends FindingBase {
   role?: string
 }
 export type Finding = ElementFinding | GeneralFinding
+// A hand-off record: tag names and links without IDs.
+export type ExportFinding = Finding extends infer F ? F extends Finding ? Omit<F, 'links'> & { links?: HandoffLink[] } : never : never
 export interface ChromeState {
   sidebarHidden: boolean
   topBarHidden: boolean
@@ -190,5 +202,7 @@ export interface ReviewAPI {
   copyFinding(id: string, scope?: FindingScope): Promise<void>
   onEvent(listener: (event: ReviewEvent) => void): () => void
   changeTags(command: TagCommand): Promise<AppState>
+  changeLinks(command: LinkCommand): Promise<AppState>
+  useFindingLink(findingId: string, linkId: string, action: FindingLinkAction): Promise<void>
   copyExportPath(): Promise<void>
 }

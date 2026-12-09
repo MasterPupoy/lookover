@@ -1,0 +1,10 @@
+.finding-links { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.link-chip { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; min-height: 22px; border: 1px solid #3f5878; border-radius: 11px; background: #132238; color: #9bcaff; font-size: 11px; line-height: 16px; }
+.link-chip button, button.link-chip { min-height: 20px; padding: 0 7px; border: 0; border-radius: 11px; background: transparent; color: inherit; font-size: 11px; cursor: pointer; }
+.link-open, button.link-chip { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-chip .link-remove { flex: none; padding: 0 7px 0 3px; color: #b2c0d4; }
+.link-chip button:hover, button.link-chip:hover { background: #22344d; }
+/* The agent's resolution link: the same chip, dashed and amber so it reads as not the reviewer's. */
+button.agent-link-chip { border: 1px dashed #b08a4c; color: #f5d7a4; background: #241d12; }
+button.agent-link-chip:hover { background: #33291a; }
+.link-menu-reason { margin: -2px 8px 4px; font-size: 11px; }

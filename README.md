@@ -7,6 +7,7 @@ A small desktop workspace for reviewing live web pages with coding agents.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
 - Tag findings, panes and workspaces with plain or namespaced tags such as `flaky` or `severity:high`. Exclusive namespaces keep one value per item. Filter and sort by tag; hand-offs and agent reads include tag names.
+- Add links to findings and general notes, such as the GitHub pull request or Linear issue made for them. GitHub and Linear URLs show short labels like `owner/repo#123` and `ABC-123`; click a link to open it in your browser, or right-click to open it in a pane in the finding's session. Hand-offs and agent reads include the links.
 - Connect a local coding agent to one workspace or folder, and review what it reads or changes in finding history.
 - Resize tiles, park panes offscreen without reloading, and maximise a pane without losing the layout behind it.
 - Use zen mode for more page space while keeping Pick and findings actions within reach. App-wide keyboard shortcuts are optional and off by default.

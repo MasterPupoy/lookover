@@ -11,7 +11,8 @@ import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, liv
 import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl, snapshotPane } from '../shared/logic'
 import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type HttpAuthChallenge, type LinkAction, type Pane, type ReviewEvent, type Selection, type Session, type SessionTarget, type Workspace } from '../shared/model'
 import { pathsSchema } from '../shared/element-schema'
-import { batchIdsSchema, chromeSchema, findingScopeSchema, panesSchema, parseTiling, selectionSchema, sessionNameSchema, sessionTargetSchema, stateSchema, tagCommandSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
+import { batchIdsSchema, chromeSchema, findingLinkActionSchema, findingScopeSchema, linkCommandSchema, panesSchema, parseTiling, selectionSchema, sessionNameSchema, sessionTargetSchema, stateSchema, tagCommandSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
+import { applyLinkCommand, linkUrl } from '../shared/links'
 import { applyTagCommand, tagNames } from '../shared/tags'
 import { addTile, retainTiles, type Tiling } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
@@ -647,6 +648,19 @@ async function start(): Promise<void> {
       }
     }
     return state
+  })
+  handle('review:links', async value => {
+    const next = applyLinkCommand(state, linkCommandSchema.parse(value), randomUUID)
+    return next === state ? state : persist(next)
+  })
+  handle('review:finding-link', async (findingId, linkId, rawAction) => {
+    const action = findingLinkActionSchema.parse(rawAction)
+    const link = state.findings.find(item => item.id === findingId)?.links?.find(item => item.id === linkId)
+    if (!link) throw new Error('That link no longer exists.')
+    // Stored links were validated on save; check again before handing one to the OS.
+    const url = linkUrl(link.url)
+    if (action === 'open') await shell.openExternal(url)
+    else clipboard.writeText(url)
   })
   handle('review:panes', async (value, revision, rawTiling, rawSessionName) => {
     requireRevision(revision)

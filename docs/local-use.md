@@ -78,6 +78,18 @@ Tags label findings, panes and workspaces. A tag is plain, such as `flaky`, or b
 
 **Hand-offs and agents.** Card **Copy**, **Copy for agent** and **Export** include tag names: a `Tags:` line and a `tags` field per finding, pane tags in the **Panes** section, and workspace tags in the workspace info block. Approved agents can read the same tag names and search them with `list_findings`, but cannot add, remove, rename or delete tags, even with **Read and manage**.
 
+## Links on notes
+
+Attach the pull request, issue or document a finding relates to. Click **Add link…** on an element or general finding card, paste an `http://` or `https://` URL, and optionally give it a label. A finding can have up to 20 links; a URL can be up to 2,048 characters and a label up to 120. Lookover refuses other schemes, URLs with a username or password in them, and a URL the finding already has.
+
+**Chips.** Each link shows as a chip on the card. The chip shows your label if you gave one. Otherwise GitHub issue and pull request URLs on `github.com` show as `owner/repo#123` and Linear issue URLs show as `ABC-123`; Lookover recognises these from the URL alone, without contacting the services. Any other link shows its host and a shortened path. Hover a chip to see the full URL. Click **×** on a chip to remove it; there is no confirmation. Adding or removing a link is not added to the finding's history, just as tag and note edits are not.
+
+**Open a link.** Click a chip to open it in your system browser. Right-click it for **Open in system browser**, **Open in new pane** and **Copy link**. **Open in new pane** opens the link next to the finding's pane, in that pane's session, so it shares the pane's sign-ins. It is unavailable, with the reason shown, when the finding has no pane, its pane was removed, or the pane belongs to another workspace; open that workspace first.
+
+**Agent links.** When an agent resolves a finding with a link, it appears among the chips as **Agent: …** with a dashed amber outline. Clicking it asks before opening it in your system browser. You cannot remove it, and agents cannot add, change or remove your links.
+
+**Hand-offs and agents.** Card **Copy**, **Copy for agent** and Markdown **Export** list each finding's links under `Links:` with the label or short label and the URL. JSON exports, `get_finding`, `list_findings` and the CLI's `show` and `list` include a `links` array of `{url, label?, shortLabel?}`. Link IDs are never included.
+
 ## Pane layout and chrome
 
 The app bar combines the workspace switcher, pane chips, **+ Pane**, inline status, **Layout**, **Toolbars**, **Findings**, and **More app options**. Its More menu contains **Sensitive paths** and the top-bar toggle. On macOS this bar shares the native hidden-inset title bar; its blank space drags the window, while controls do not.
@@ -132,7 +144,7 @@ An agent reading a finding counts as **Sent**; it never changes the reviewer not
 | Tool | Arguments | Permission |
 | --- | --- | --- |
 | `list_findings` | Optional `status` (`unsent`, `sent`, `taken`, `resolved`, `all`), `archive` (`active`, `archived`, `all`), `paneId`, `kind` (`element`, `general`, `all`), `query` (matches note, role, URL, selector and tag names), `limit`, `offset`. Defaults: all stages, active archive view, limit 50. | Read |
-| `get_finding` | `id`; returns finding details, including tag names in `tags` and, for findings on non-sensitive pages, the pane's tag names in `paneTags`, and available PNG as MCP image content, never a filesystem path. | Read |
+| `get_finding` | `id`; returns finding details, including tag names in `tags`, reviewer links in `links` (`url`, optional `label` and `shortLabel`; read only), and, for findings on non-sensitive pages, the pane's tag names in `paneTags`, and available PNG as MCP image content, never a filesystem path. | Read |
 | `get_activity` | Optional `cursor` and `limit`; returns `{events, cursor}` in sequence order. Start at `0`; pass back the returned cursor to read later events. | Read |
 | `get_workspace_info` | Optional `workspaceId`, `limit`, `offset`. Returns `{workspaces: [{id, name, info, tags?}]}` for the approved workspace or folder, including nested workspaces with no findings. `tags` lists tag names and is omitted when there are none. A requested ID must be in scope; workspace info and tags cannot be changed through MCP. | Read |
 | `take_finding` | `id` of a Sent finding. | Manage |

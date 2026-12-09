@@ -1,6 +1,7 @@
 import { findingStage } from '../../shared/agent-findings'
 import type { AgentCommand, AgentConfig, AgentIdentity, AgentLoss, AgentPermission, AgentPrompt, AgentScope, AgentStatus, FindingActor, FindingEvent, FindingStage, FindingState, ReviewerFindingAction } from '../../shared/agent-types'
 import { inScope } from '../../shared/library'
+import { linkDisplay } from '../../shared/links'
 import type { AppState, Finding, FindingScope, ReviewAPI } from '../../shared/model'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -152,15 +153,16 @@ export function createAgentUI(opts: {
       }
     })
   }
-  function linkButton(link: string): HTMLButtonElement | undefined {
+  // `chip` renders the resolution link in a finding card's link row, marked as the agent's.
+  function linkButton(link: string, chip = false): HTMLButtonElement | undefined {
     try {
       const url = new URL(link)
       if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return
-      const control = button(`Open link · ${url.hostname}`, () => {
+      const control = button(chip ? `Agent: ${linkDisplay({ url: url.href })}` : `Open link · ${url.hostname}`, () => {
         if (window.confirm(`Open this agent-reported link in your default browser?\n\n${url.href}`))
           opts.act(() => api.openAgentLink(url.href))
       })
-      control.className = 'agent-link agent-reported-link'
+      control.className = chip ? 'link-chip agent-link-chip' : 'agent-link agent-reported-link'
       control.title = url.href
       return control
     } catch { return }
@@ -202,8 +204,8 @@ export function createAgentUI(opts: {
         by.append(actorTag(agent), ' · resolved ', timeNode(at))
         result.append(by)
       }
-      replyContent(result, reply, link)
-      card.append(result)
+      replyContent(result, reply)
+      if (result.childElementCount) card.append(result)
     } else if (finding.takenBy && (last?.action !== 'take' || last.actor.kind !== 'agent' || last.actor.agent.id !== finding.takenBy.id)) {
       const by = node('div', undefined, 'agent-card-actor hint')
       by.append('Held by ', actorTag(finding.takenBy))
@@ -772,7 +774,8 @@ export function createAgentUI(opts: {
   document.addEventListener('close', refreshPrompt, true)
   $('inline-note').addEventListener('toggle', refreshPrompt)
 
-  return { receive, rememberHistory, decorateStatus, decorateCard, renderRail, replyContent, refresh: () => {
+  const agentLinkChip = (finding: Finding) => finding.resolution?.link ? linkButton(finding.resolution.link, true) : undefined
+  return { receive, rememberHistory, decorateStatus, decorateCard, renderRail, replyContent, agentLinkChip, refresh: () => {
     renderConnectionStatus()
     renderActivity()
     refreshPrompt()

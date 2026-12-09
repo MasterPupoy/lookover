@@ -12,11 +12,14 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 - **Tags** for findings, panes and workspaces. Tags are plain (`flaky`) or namespaced (`severity:high`), with optional colours, and are defined once in the **Tags…** manager or created while tagging. Apply them from a finding's **Tags…**, a pane's menu or a workspace's Library menu. In an exclusive namespace, applying a value replaces the item's previous value. Renaming or deleting a tag updates every item that uses it, after a confirmation that gives the counts.
 - **Filter by tag** and **Sort by** namespace in the findings rail, and **Filter by tag** in the Library.
 - Card **Copy**, **Copy for agent**, **Export** and agent reads include tag names. Agents can read tags but cannot change them, even with **Read and manage**.
+- **Links on notes.** **Add link…** on a finding or general note card attaches an HTTP(S) link with an optional label; click **×** on its chip to remove it. GitHub issue and pull request links and Linear issue links show short labels such as `owner/repo#123` and `ABC-123`, worked out from the URL alone. Click a chip to open it in your system browser, or right-click it for **Open in new pane** (in the finding pane's session) and **Copy link**. Links with a username or password are refused.
+- Card **Copy**, **Copy for agent**, **Export** and agent reads include each link's URL, label and short label. Agents can read links but cannot change them.
 
 ### Changed
 
 - Pane colours come from their sessions. Existing panes keep their Chromium partitions and sign-ins on upgrade.
 - Parked pane chips use a small icon instead of the parked text, including in zen. Hover for the explanation or click to restore.
+- An agent's resolution link now appears on the finding card among the link chips, as **Agent: …** with a dashed outline, instead of an **Open link** button in the reply. It still asks before opening.
 
 ### Fixed
 
