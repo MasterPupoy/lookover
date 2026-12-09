@@ -39,7 +39,12 @@ export async function proveNavigator(f: Fixture): Promise<void> {
   const state = (): Promise<AppState> => page().evaluate(() => window.review.load().then(({ state }) => state))
   const loc = (selector: string) => page().locator(selector)
   const button = (name: string, scope: Page | Locator = page()) => scope.getByRole('button', { name, exact: true })
-  const shot = (name: string) => page().screenshot({ path: join(shots, `${name}.png`), mask: [loc('#export-path')], maskColor: '#141d29' })
+  // The rail's export path is masked only where it can be seen: a mask is painted over the element's box even when the
+  // Navigator covers it.
+  const shot = async (name: string) => {
+    const mask = (await nav.isVisible()) ? [] : [loc('#export-path')]
+    await page().screenshot({ path: join(shots, `${name}.png`), mask, maskColor: '#141d29' })
+  }
   // Rebound after the relaunch, which opens a new window.
   let nav = loc('#navigator')
   let tree = nav.getByRole('tree', { name: 'Workspaces, panes and findings' })
@@ -55,6 +60,16 @@ export async function proveNavigator(f: Fixture): Promise<void> {
   const closeNavigator = async () => {
     await button('Close Navigator', nav).click()
     await nav.waitFor({ state: 'hidden' })
+  }
+  // Nothing from the rail or the panes paints above the open Navigator: the topmost element at their centres is inside it.
+  const assertCovers = async () => {
+    for (const target of [loc('#export-path'), loc('webview').first()]) {
+      const box = await target.boundingBox()
+      assert(box, 'The covered element has a box')
+      const inside = await page().evaluate(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('#navigator')),
+        [box.x + box.width / 2, box.y + box.height / 2])
+      assert.equal(inside, true, 'The Navigator is topmost over the rail and panes')
+    }
   }
   // Click a node's own row: an expanded item's box also holds its children.
   const pick = (name: string) => item(name).locator(':scope > .navigator-row').click()
@@ -133,6 +148,7 @@ export async function proveNavigator(f: Fixture): Promise<void> {
     '  Removed panes (1 finding)',
     '    Scratch note kept after removal'
   ])
+  await assertCovers()
   await shot('01-tree')
   console.log('PASS Navigator opens by mouse from the app bar and nests workspace, panes, workspace notes and removed panes with counts')
 
@@ -181,6 +197,7 @@ export async function proveNavigator(f: Fixture): Promise<void> {
   await loc('#note-dialog').waitFor({ state: 'hidden' })
   await card.getByText('Primary action label is vague; use "Approve order"', { exact: true }).waitFor()
   await eventually(async () => assert.equal((await state()).findings.find(item => item.id === element)!.note, 'Primary action label is vague; use "Approve order"'))
+  await assertCovers()
   await shot('02-finding-card')
   console.log('PASS finding card shows the full note, a readable screenshot, URL and selector; tag, link and note edits use the rail actions')
 
