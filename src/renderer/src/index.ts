@@ -964,14 +964,19 @@ function renderPanes(): void {
 }
 
 function renderMiniMap(bounds: Box): void {
-  const map = $('restore-layout')
-  map.hidden = !state.tiling.maximised
-  if (map.hidden) return
+  const control = $('restore-layout')
+  control.hidden = !state.tiling.maximised
+  if (control.hidden) return
+  const layoutMenu = $(state.chrome.zen ? 'zen-layout' : 'layout-menu-toggle')
+  if (layoutMenu.previousElementSibling !== control) layoutMenu.before(control)
+  const map = control.querySelector('.restore-layout-map')!
   const { tiles } = projectTiles(state.tiling, bounds, true)
-  map.replaceChildren('Layout behind', ...[...tiles].map(([id, tile]) => {
+  map.replaceChildren(...[...tiles].map(([id, tile]) => {
     const element = document.createElement('span')
-    placeBox(element, { x: 6 + tile.x / bounds.width * 120, y: 24 + tile.y / bounds.height * 72,
-      width: tile.width / bounds.width * 120, height: tile.height / bounds.height * 72 })
+    element.style.left = `${tile.x / bounds.width * 100}%`
+    element.style.top = `${tile.y / bounds.height * 100}%`
+    element.style.width = `${tile.width / bounds.width * 100}%`
+    element.style.height = `${tile.height / bounds.height * 100}%`
     element.style.setProperty('--role-colour', state.panes.find(pane => pane.id === id)!.colour)
     element.classList.toggle('current', id === state.tiling.current)
     return element

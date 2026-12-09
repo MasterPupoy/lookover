@@ -30,6 +30,13 @@ body.mac .app-header { padding-left: 80px; }
 #add-pane { background: transparent; border-color: transparent; flex: none; }
 #chrome-controls { display: flex; flex: none; align-items: center; gap: 6px; }
 #chrome-controls button[aria-pressed=true] { background: #1b2c40; border-color: #5689eb; }
+#restore-layout { display: inline-flex; align-items: center; gap: 6px; }
+.restore-layout-map { position: relative; width: 28px; height: 18px; flex: none; }
+.restore-layout-map > span { position: absolute; border: 1px solid #283547; border-radius: 3px; background: #5c7597; }
+.restore-layout-map > span.current { background: var(--role-colour); }
+@media (max-width: 1100px) {
+  .restore-layout-label { display: none; }
+}
 #status { flex: 1; min-width: 0; font-size: 12px; color: #b8cde9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
 #status.error { color: #ffbcac; }
 #restore-topbar { position: fixed; right: 60px; top: 4px; z-index: 10; font-size: 11px; opacity: .9; }
@@ -74,9 +81,6 @@ body.dragging-pane { cursor: grabbing; }
 #drop-zones span { display: grid; place-items: center; padding: 4px; text-align: center; background: #17213162; border: 1px dashed #e8edf4; border-radius: 8px; color: white; font-weight: 600; text-shadow: 0 1px 4px #000; }
 #drop-zones span.active { background: #4c8de599; border: 2px dashed #e8edf4; }
 #split-preview { position: absolute; z-index: 4; pointer-events: none; border: 2px dashed #e8edf4; border-radius: 8px; background: #4c8de522; }
-#restore-layout { position: absolute; bottom: 48px; right: 36px; width: 134px; height: 104px; z-index: 2; padding: 6px; display: flex; align-items: start; background: #1b2533; box-shadow: 0 5px 18px #0006; color: #b2c0d4; font-size: 11px; }
-#restore-layout span { position: absolute; border-radius: 3px; background: #344966; }
-#restore-layout span.current { background: var(--role-colour); }
 #split-error { position: absolute; z-index: 5; max-width: 302px; padding: 8px 10px; border: 1px solid #8a3a2a; border-radius: 7px; background: #3a1a14; color: #ffcbbd; box-shadow: 0 5px 18px #0006; font-size: 12px; line-height: 1.45; pointer-events: none; }
 #tile-choice { width: min(300px, 90vw); padding: 16px; }
 #tile-choice.split-choice { position: fixed; inset: auto; margin: 0; box-shadow: 0 8px 22px #0008; }

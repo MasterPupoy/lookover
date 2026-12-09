@@ -139,6 +139,8 @@ Build and review in order:
 
 Part 1 was reviewed before parts 2–4 began. Chord recording offers the default and two alternatives (Cmd/Ctrl+Shift+L or Shift+Y) without taking the existing chrome shortcuts. Pick by letter labels common visible elements in the current page, then uses the same capture and sensitive-path rules as mouse Pick. The [tiling design](../design/tiling/) is the visual reference. Workspaces and their switcher, import/export, agent access and the icon are not in this slice.
 
+2026-12-09, operator: “the layout behind” is sometimes in the way. Move **Restore layout** and its mini-map from the page overlay to the app bar (zen: corner controls).
+
 ## Sixth slice: workspaces
 
 Operator decisions, verbatim:
