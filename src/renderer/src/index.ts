@@ -15,6 +15,7 @@ import { createLibrary } from './library'
 import { createTagUI } from './tags'
 import { conditionExists, matchesTags, sortByNamespace } from '../../shared/tags'
 import { linkDisplay } from '../../shared/links'
+import type { BrowserAction } from '../../shared/browser-keys'
 
 declare global { interface Window { review: ReviewAPI } }
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -703,10 +704,23 @@ function createPane(pane: Pane): PaneView {
   url.required = true
   url.setAttribute('aria-label', 'Page URL')
   url.value = pane.wakeUrl ?? pane.startUrl
+  url.addEventListener('keydown', event => {
+    // As in a browser address bar: Escape discards the edit and returns to the page.
+    if (event.key !== 'Escape' || event.isComposing) return
+    event.preventDefault()
+    url.value = webview.getURL() || url.value
+    webview.focus()
+  })
   const back = button('←', () => void run(async () => { if (webview.canGoBack()) webview.goBack() }), 'Back')
   const forward = button('→', () => void run(async () => { if (webview.canGoForward()) webview.goForward() }), 'Forward')
   const reload = button('↻', () => void run(async () => { webview.reload() }), 'Reload')
   back.className = reload.className = 'nav-icon'
+  const reloadGlyph = document.createElement('span')
+  reloadGlyph.className = 'reload-glyph'
+  reloadGlyph.textContent = '↻'
+  reloadGlyph.setAttribute('aria-hidden', 'true')
+  reload.replaceChildren(reloadGlyph)
+  reload.title = 'Reload'
   forward.className = 'nav-icon pane-forward'
   const menuBack = button('Back', () => {
     menu.hidePopover()
@@ -831,7 +845,21 @@ function createPane(pane: Pane): PaneView {
     navigated()
     if (locating?.finding.paneId === pane.id) locateWhenReady(locating, view)
   })
+  // Spin and highlight Reload while the page loads, long enough to notice a fast reload.
+  let loadingSince = 0
+  let loadingTimer: ReturnType<typeof setTimeout> | undefined
+  webview.addEventListener('did-start-loading', () => {
+    clearTimeout(loadingTimer)
+    loadingSince = performance.now()
+    reload.classList.add('loading')
+    reload.title = 'Reloading…'
+  })
   webview.addEventListener('did-stop-loading', () => {
+    clearTimeout(loadingTimer)
+    loadingTimer = setTimeout(() => {
+      reload.classList.remove('loading')
+      reload.title = 'Reload'
+    }, Math.max(0, 450 - (performance.now() - loadingSince)))
     if (locating?.finding.paneId === pane.id) locateWhenReady(locating, view)
   })
   webview.addEventListener('did-fail-load', event => {
@@ -1997,6 +2025,28 @@ function switchToMousePicker(): void {
   view?.pick.click()
 }
 
+function browserCommand(action: BrowserAction, paneId?: string): void {
+  if (httpAuth.open || document.querySelector('dialog[open]')) return
+  const id = paneId && views.has(paneId) ? paneId : state.tiling.current
+  const view = id ? views.get(id) : undefined
+  if (!id || !view || view.element.inert) return
+  switch (action) {
+    case 'reload': view.reload.click(); break
+    case 'hardReload': void run(async () => { view.webview.reloadIgnoringCache() }); break
+    case 'back': view.back.click(); break
+    case 'forward': view.forward.click(); break
+    case 'focusUrl': void run(async () => {
+      if (workspaceMode) await api.setWorkspaceMode(false)
+      closeMenus()
+      // Hidden toolbars and zen hide the field; fall back to the Open URL dialog.
+      if (view.url.getClientRects().length && getComputedStyle(view.url).visibility !== 'hidden') {
+        view.url.focus({ preventScroll: true })
+        view.url.select()
+      } else openUrl(id)
+    })
+  }
+}
+
 function workspaceCommand(key: string): boolean {
   if (letterPickPane) {
     if (key === 'Escape') { endLetterPick(); return true }
@@ -2207,6 +2257,7 @@ void run(async () => {
     else if (event.kind === 'httpAuth') showHttpAuth(event.challenge)
     else if (event.kind === 'httpAuthDismissed') { if (authId === event.id) finishHttpAuth(false, false) }
     else if (event.kind === 'newLinkSession') showNewLinkSession(event.paneId, event.url)
+    else if (event.kind === 'browserAction') browserCommand(event.action, event.paneId)
     else if (!httpAuth.open && workspaceMode) {
       if (event.key === 'Escape') clearLocatedElement()
       workspaceCommand(event.key)

@@ -65,6 +65,11 @@ main { display: flex; flex: 1; min-height: 0; min-width: 0; gap: 6px; padding: 6
 .pane-context { flex: 0 2 110px; min-width: 0; margin: 0; font-size: 11px; color: #b2c0d4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-toolbar button { flex: none; height: 26px; padding: 0 5px; }
 .pane-toolbar .nav-icon, .pane-menu-toggle { width: 24px; border-color: transparent; background: transparent; padding: 0; font-size: 16px; }
+.pane-toolbar .reload-glyph { display: inline-block; line-height: 1; }
+.pane-toolbar .nav-icon.loading { color: var(--role-colour, #82bdff); background: color-mix(in srgb, var(--role-colour, #82bdff) 22%, transparent); border-color: color-mix(in srgb, var(--role-colour, #82bdff) 55%, transparent); }
+.pane-toolbar .nav-icon.loading .reload-glyph { animation: reload-spin 0.8s linear infinite; }
+@keyframes reload-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pane-toolbar .nav-icon.loading .reload-glyph { animation: none; } }
 .pane-toolbar .page-url { flex: 1 1 120px; width: 120px; min-width: 60px; height: 26px; padding: 0 6px; font-size: 12px; }
 .pane-toolbar select { flex: 0 0 52px; width: 52px; height: 26px; padding: 0 2px; font-size: 12px; }
 .pane-toolbar .pick { background: #235dc6; border-color: #5689eb; }

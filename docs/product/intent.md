@@ -112,6 +112,12 @@ The role colour comes from the pane's session. The first unused palette colour i
 
    **More → Keyboard shortcuts** is off by default, including on existing profiles. When off, Lookover does not intercept Cmd/Ctrl+Shift+F/T/B/Enter. When on, these chords toggle findings, the app bar, pane toolbars and zen in the shell or a focused guest. Local controls keep their own keys, including Escape for Pick and note dismissal, Cmd/Ctrl+Enter to save a note, and arrow keys on focused separators. Every chrome action remains reachable by mouse.
 
+10. **Browser keys (done; operator, 2026-12-09):**
+
+   > allow basic browser keyboard actions like F5 to refresh, ctrl + l to change the link etc...
+
+   These are what testers already expect from a browser, so they are always on rather than behind the Keyboard shortcuts opt-in: reload, hard reload, focus the URL field, back and forward act on the focused or current pane. F6 keeps its Workspace mode role. See [local use](../local-use.md).
+
 Still deferred at the time: synced navigation, MCP endpoint, [re-locating findings after reload](#locating-findings).
 
 ## Fifth slice: tiling and workspace mode

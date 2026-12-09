@@ -1204,7 +1204,25 @@ async function proveExistingFixture(): Promise<void> {
   const adminGuest = workspaceGuests[0]
   await waitRole(adminGuest, 'admin')
   await waitRole(workspaceGuests[1], 'viewer')
+  for (const [key, modifiers] of [['F5', []], ['R', [primaryModifier]]] as const) {
+    await guestValue(adminGuest, 'window.reloadMarker = true')
+    await nativeKey(key, [...modifiers], adminGuest)
+    const deadline = Date.now() + 10000
+    while (await guestValue(adminGuest, 'window.reloadMarker === true').catch(() => true) && Date.now() < deadline) await delay(50)
+    assert.equal(await guestValue(adminGuest, 'window.reloadMarker === true').catch(() => true), false, `${key} reloads the page`)
+    await waitRole(adminGuest, 'admin')
+  }
+  assert.deepEqual(await guestIds(), workspaceGuests)
   await guestValue(adminGuest, `window.reviewKeys = []; window.addEventListener('keydown', event => window.reviewKeys.push(event.key))`)
+  await nativeKey('L', [primaryModifier], adminGuest)
+  await page.waitForFunction(() => document.activeElement === document.querySelectorAll('.page-url')[0])
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).selectionEnd), await page.evaluate(() => (document.activeElement as HTMLInputElement).value.length))
+  await page.keyboard.type('changed')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement === document.querySelectorAll('webview')[0])
+  assert.match(await page.locator('.page-url').first().inputValue(), /^http/)
+  assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), [])
+  console.log('PASS browser keys reload the focused pane, Ctrl/Cmd+L edits its URL and Escape returns to the page')
   await nativeKey('J', [primaryModifier], adminGuest)
   await nativeKey('F6', [], adminGuest)
   assert.deepEqual(await guestValue(adminGuest, 'window.reviewKeys'), ['j', 'F6'])

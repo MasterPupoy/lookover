@@ -16,6 +16,7 @@ import { applyLinkCommand, linkUrl } from '../shared/links'
 import { applyTagCommand, tagNames } from '../shared/tags'
 import { addTile, retainTiles, type Tiling } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
+import { browserAction } from '../shared/browser-keys'
 import { registerWorkspaceFiles } from './workspace-file-ipc'
 import { productName, version } from '../../package.json'
 import windowIcon from '../../build/icons/256x256.png?asset'
@@ -254,6 +255,8 @@ function bindShortcuts(contents: Electron.WebContents, guest = false): void {
       }
       const chrome = state.chrome.keyboardShortcuts && input.shift && (input.control || input.meta) && !input.alt && chromeShortcuts[key]
       if (chrome) { prevent(); notify({ kind: 'toggleChrome', key: chrome }); return }
+      const action = browserAction(input, mac)
+      if (action) { prevent(); notify({ kind: 'browserAction', action, ...(paneId ? { paneId } : {}) }); return }
     }
     if (!guest || !workspaceMode) return
     prevent()

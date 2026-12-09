@@ -1,4 +1,5 @@
 import type { Tiling } from './tiling'
+import type { BrowserAction } from './browser-keys'
 import type { AgentCommand, AgentConfig, AgentStatus, FindingAgentFields, NoteConflictChoice, ReviewerFindingAction } from './agent-types'
 
 export const roleColours = ['#82bdff', '#ffb37a', '#c9b3ff', '#7fdcaa', '#ff9fc6', '#f2d675'] as const
@@ -169,6 +170,7 @@ export type ReviewEvent =
   | { kind: 'httpAuth'; challenge: HttpAuthChallenge }
   | { kind: 'httpAuthDismissed'; id: string }
   | { kind: 'newLinkSession'; paneId: string; url: string }
+  | { kind: 'browserAction'; action: BrowserAction; paneId?: string }
 export type LinkAction = 'pane' | 'here' | 'external'
 export type WorkspaceFileScope = Extract<FindingScope, { id: string }>
 /** An imported item's value in a local exclusive namespace that lost to the item's earlier value. */
