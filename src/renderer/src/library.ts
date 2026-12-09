@@ -1,7 +1,7 @@
 import { findingStage } from '../../shared/agent-findings'
-import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope } from '../../shared/library'
+import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope, sessionDataShared } from '../../shared/library'
 import { pageUrl, safeResumeUrl } from '../../shared/logic'
-import { WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type SavedLink, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type RoleColour, type SavedLink, type Session, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
 import './library.css'
 
 type LibraryOptions = {
@@ -10,7 +10,7 @@ type LibraryOptions = {
   beforeOpen: () => void
   showFindings: (scope: FindingScope) => void
   currentUrl: () => string | undefined
-  openLink: (url: string, paneId?: string) => void
+  openLink: (link: SavedLink, paneId?: string) => void
   openInfoLink: (url: string) => void
 }
 
@@ -27,6 +27,7 @@ interface Result { key: string; name: string; path: string; detail: string; work
 const sleepWarning = 'Pane setup, URLs, logins, links and notes stay. Unsaved form input and scroll position are lost when the panes close.'
 const duplicateWarning = 'Copies pane setup, layout, saved links and workspace info, but no findings. Copied panes share the original browser sessions. The copy starts asleep.'
 const infoWarning = "Don't put passwords here. Info is included when you copy or export findings and is visible to approved agents for this workspace."
+const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
 const countText = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 const pluralPanes = (workspace: Workspace): string => countText(workspace.panes.length, 'pane')
 const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name)
@@ -226,8 +227,11 @@ export function createLibrary(options: LibraryOptions): {
   }
 
   function openBookmark(surface: Surface, workspace: Workspace, link: SavedLink): void {
-    if (!workspace.panes.length) { showError(surface, 'Open the workspace and add a pane before opening this link.'); return }
-    openWorkspace(surface, workspace, () => openLink(link.url))
+    if (!link.session && !workspace.panes.length) { showError(surface, 'Open the workspace and add a pane before opening this link.'); return }
+    openWorkspace(surface, workspace, () => {
+      const current = getState().workspaces.find(item => item.id === workspace.id)?.links.find(item => item.id === link.id)
+      if (current) openLink(current)
+    })
   }
 
   function budget(target?: Workspace, afterOpen?: () => void): void {
@@ -296,6 +300,7 @@ export function createLibrary(options: LibraryOptions): {
     surface.footer.append(
       el('span', 'lo-ws-muted', '↑ ↓ Choose · Enter Open · Esc Close'),
       button('Info…', () => showInfo(getState().activeWorkspaceId)),
+      button('Sessions…', () => showSessions(getState().activeWorkspaceId)),
       button('Open Library', openLibrary))
     let entries: Array<{ button: HTMLElement; result: Result }> = []
     let selected = 0
@@ -586,12 +591,14 @@ export function createLibrary(options: LibraryOptions): {
     if (links.length || showSave) block.append(el('h3', 'lo-ws-caption', 'Saved links'))
     for (const link of links) {
       const row = el('div', 'lo-ws-link-row')
-      const open = button(link.label, () => { if (!busy) { dismissAll(); openLink(link.url) } }, 'lo-ws-link lo-ws-truncate')
-      open.title = 'Open in current pane'
-      open.disabled = !workspace.panes.length
+      const session = workspace.sessions.find(item => item.id === link.session)
+      const open = button(link.label, () => openBookmark(surface, workspace, link), 'lo-ws-link lo-ws-truncate')
+      open.title = session ? `Open in session: ${session.name}` : 'Open in current pane'
+      open.disabled = !session && !workspace.panes.length
+      if (session) open.setAttribute('aria-description', open.title)
       open.dataset.wsFocus = `link:${link.id}`
       row.append(open)
-      if (workspace.panes.length) {
+      if (!session && workspace.panes.length) {
         const panes = el('select')
         panes.setAttribute('aria-label', `Open ${link.label} in a named pane`)
         const prompt = new Option('Open in pane…', '')
@@ -600,9 +607,12 @@ export function createLibrary(options: LibraryOptions): {
         for (const pane of workspace.panes) panes.add(new Option(pane.label, pane.id))
         panes.value = ''
         panes.dataset.wsFocus = `link-pane:${link.id}`
-        panes.addEventListener('change', () => { if (!busy && panes.value) { dismissAll(); openLink(link.url, panes.value) } })
+        panes.addEventListener('change', () => { if (!busy && panes.value) { dismissAll(); openLink(link, panes.value) } })
         row.append(panes)
       }
+      const manage = namedButton('⋯', `Link menu for ${link.label}`, () => editLinkSession(workspace, link))
+      manage.dataset.wsFocus = `manage-link:${link.id}`
+      row.append(manage)
       const remove = namedButton('×', `Remove saved link ${link.label}`, () => {
         void submit(surface, { kind: 'deleteLink', id: link.id }, () => surface.dialog.querySelector<HTMLElement>('.lo-ws-search')?.focus())
       })
@@ -621,6 +631,23 @@ export function createLibrary(options: LibraryOptions): {
       block.append(save)
     }
     return block
+  }
+
+  function editLinkSession(workspace: Workspace, link: SavedLink): void {
+    if (busy) return
+    const surface = makeSurface('saved-link-session', `Link session · ${link.label}`)
+    const form = el('form', 'lo-ws-form')
+    const select = el('select')
+    select.add(new Option('No session (choose a pane when opening)', ''))
+    for (const session of workspace.sessions) select.add(new Option(session.name, session.id))
+    select.value = link.session ?? ''
+    form.append(field('Session', select), el('p', 'lo-ws-muted', 'Choosing a session opens the link in a new pane with that sign-in.'))
+    surface.body.append(form)
+    accept(surface, form, 'Save link session', () => {
+      void submit(surface, { kind: 'setLinkSession', workspaceId: workspace.id, id: link.id, session: select.value || null },
+        () => dismiss(surface))
+    })
+    show(surface, select)
   }
 
   function overview(id: string, inlineSubfolder?: () => void): void {
@@ -732,6 +759,86 @@ export function createLibrary(options: LibraryOptions): {
     show(surface, name)
   }
 
+  function showSessions(workspaceId: string): void {
+    const owner = getState().workspaces.find(item => item.id === workspaceId)
+    if (busy || !owner) return
+    const surface = makeSurface('workspace-sessions', `Sessions · ${owner.name}`)
+    const list = el('ul', 'lo-ws-overview-list lo-ws-session-list')
+    surface.body.append(el('p', 'lo-ws-muted', 'Panes that use the same session share sign-ins and site data.'), list)
+    const done = button('Done', () => dismiss(surface))
+    surface.footer.append(done)
+    surface.refresh = () => {
+      const current = getState().workspaces.find(item => item.id === workspaceId)
+      if (!current) { dismiss(surface); return }
+      const focused = (document.activeElement as HTMLElement | null)?.dataset.wsFocus
+      list.replaceChildren()
+      for (const session of current.sessions) {
+        const peers = current.panes.filter(pane => pane.session === session.id).length
+        const row = el('li', 'lo-ws-overview-row')
+        const details = el('div', 'lo-ws-overview-name')
+        const name = el('strong', '', session.name)
+        const dot = el('span', 'role-dot')
+        dot.setAttribute('aria-hidden', 'true')
+        dot.style.setProperty('--role-colour', session.colour)
+        name.prepend(dot, ' ')
+        details.append(name, el('small', 'lo-ws-muted', `${colourNames[roleColours.indexOf(session.colour)]} · ${countText(peers, 'pane')}`))
+        const edit = button('Edit', () => editSession(workspaceId, session))
+        edit.setAttribute('aria-label', `Edit ${session.name}`)
+        edit.dataset.wsFocus = `edit-session:${session.id}`
+        const remove = button('Remove…', () => confirmSessionRemoval(workspaceId, session), 'lo-ws-danger-text')
+        remove.setAttribute('aria-label', `Remove ${session.name}…`)
+        remove.dataset.wsFocus = `remove-session:${session.id}`
+        remove.disabled = peers > 0
+        if (remove.disabled) remove.title = 'Remove all panes using this session before removing it.'
+        row.append(details, edit, remove)
+        list.append(row)
+        if (focused === edit.dataset.wsFocus) edit.focus({ preventScroll: true })
+        if (focused === remove.dataset.wsFocus && !remove.disabled) remove.focus({ preventScroll: true })
+      }
+      if (!current.sessions.length) list.append(el('li', 'lo-ws-muted', 'No sessions yet. Choose New session when adding a pane.'))
+      if (focused && document.activeElement === document.body) done.focus({ preventScroll: true })
+    }
+    surface.refresh()
+    show(surface, done)
+  }
+
+  function editSession(workspaceId: string, session: Session): void {
+    if (busy) return
+    const surface = makeSurface('workspace-edit-session', `Edit session · ${session.name}`)
+    const form = el('form', 'lo-ws-form')
+    const input = nameInput(session.name)
+    input.maxLength = 120
+    const colour = el('select')
+    for (const [index, value] of roleColours.entries()) colour.add(new Option(colourNames[index], value))
+    colour.value = session.colour
+    form.append(field('Session name', input), field('Colour', colour))
+    surface.body.append(form)
+    accept(surface, form, 'Save session', () => {
+      if (!input.value.trim()) { showError(surface, 'Enter a session name.'); input.focus(); return }
+      void submit(surface, { kind: 'editSession', workspaceId, id: session.id, name: input.value, colour: colour.value as RoleColour },
+        () => dismiss(surface))
+    })
+    show(surface, input)
+    input.select()
+  }
+
+  function confirmSessionRemoval(workspaceId: string, session: Session): void {
+    if (busy) return
+    const state = getState()
+    const clearData = !sessionDataShared(state, workspaceId, session.id)
+    const surface = makeSurface('workspace-remove-session', `Remove “${session.name}”?`)
+    surface.body.append(el('p', 'lo-ws-warning', clearData
+      ? 'This signs you out of sites in this session and clears its cookies, site storage and caches. This cannot be undone.'
+      : 'This removes the session from this workspace only. Another workspace uses the same login, so its sign-ins and site data are kept there.'))
+    if (state.workspaces.find(item => item.id === workspaceId)?.links.some(link => link.session === session.id))
+      surface.body.append(el('p', 'lo-ws-muted', 'Saved links keep their addresses but no longer open in this session.'))
+    const back = cancel(surface)
+    surface.footer.append(back, button('Remove session', () => {
+      void submit(surface, { kind: 'removeSession', workspaceId, id: session.id, clearData }, () => dismiss(surface))
+    }, 'lo-ws-danger'))
+    show(surface, back)
+  }
+
   function showInfo(id: string): void {
     const workspace = getState().workspaces.find(item => item.id === id)
     if (busy || !workspace) return
@@ -801,7 +908,7 @@ export function createLibrary(options: LibraryOptions): {
     const rect = anchor.getBoundingClientRect()
     const left = Math.max(6, rect.right + 4 + 230 <= innerWidth - 6 ? rect.right + 4 : innerWidth - 236)
     surface.dialog.style.left = `${left}px`
-    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - 292))}px`
+    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - 322))}px`
     const actions = el('div', 'lo-ws-actions')
     const next = (action: () => void): (() => void) => () => { dismiss(surface, false); action() }
     const running = state.liveWorkspaceIds.includes(id)
@@ -813,6 +920,7 @@ export function createLibrary(options: LibraryOptions): {
     actions.append(
       open,
       button('Info…', next(() => showInfo(id))),
+      button('Sessions…', next(() => showSessions(id))),
       button('Rename', next(() => namePrompt('workspace-rename', 'Rename workspace', 'Workspace name', workspace.name, 'Rename', name => ({ kind: 'rename', id, name })))),
       button('Duplicate', next(() => namePrompt('workspace-duplicate', 'Duplicate workspace', 'Workspace name', `${workspace.name} copy`, 'Duplicate', name => ({ kind: 'duplicate', id, name }), duplicateWarning))),
       button('Move to folder', next(() => moveWorkspace(workspace))),

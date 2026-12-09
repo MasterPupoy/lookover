@@ -1,5 +1,5 @@
 import { findingStage } from './agent-findings'
-import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type WorkspaceInfo } from './model'
+import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type Workspace, type WorkspaceInfo } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
 import { defaultWorkspaceChord } from './workspace'
 
@@ -115,16 +115,24 @@ export function screenshotName(finding: ElementFinding, index: number): string {
   return `${String(index + 1).padStart(2, '0')}-${slug}.png`
 }
 
-export function prepareExport(findings: Finding[], panes: Pane[]): { findings: Finding[]; panes: ExportPane[] } {
+export function snapshotPane(workspace: Workspace, pane: Pane): PaneSnapshot {
+  return { id: pane.id, label: pane.label, context: pane.context,
+    sessionName: workspace.sessions.find(session => session.id === pane.session)?.name }
+}
+
+export function prepareExport(findings: Finding[], workspaces: Workspace[]): { findings: Finding[]; panes: ExportPane[] } {
+  const owners = new Map(workspaces.map(workspace => [workspace.id, workspace]))
   const exportedPanes: ExportPane[] = []
   const records = findings.map(original => {
     const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
     const { paneSnapshot, ...record } = finding
     if (finding.paneId) {
-      const live = panes.find(pane => pane.id === finding.paneId)
-      const snapshot: PaneSnapshot = live ? { id: live.id, label: live.label, context: live.context }
+      const owner = finding.workspaceId === null ? undefined : owners.get(finding.workspaceId)
+      const pane = owner?.panes.find(pane => pane.id === finding.paneId)
+      const snapshot: PaneSnapshot = owner && pane ? snapshotPane(owner, pane)
         : paneSnapshot ?? { id: finding.paneId, label: finding.role ?? 'Removed pane', context: '' }
-      let entry = exportedPanes.find(pane => pane.id === snapshot.id && pane.label === snapshot.label && pane.context === snapshot.context)
+      let entry = exportedPanes.find(pane => pane.id === snapshot.id && pane.label === snapshot.label &&
+        pane.context === snapshot.context && pane.sessionName === snapshot.sessionName)
       if (!entry) { entry = { ...snapshot, findingIds: [] }; exportedPanes.push(entry) }
       entry.findingIds.push(finding.id)
     }

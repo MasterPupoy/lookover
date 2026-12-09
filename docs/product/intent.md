@@ -20,7 +20,7 @@ Reviewers need to compare a live web app across roles without sharing one login 
 ## Decisions already made
 
 - Stack: Electron + TypeScript + electron-vite, Bun as package manager.
-- Session isolation: each pane is a `<webview>` with its own `partition="persist:<pane-id>"`, so cookies and storage are separate per pane and survive restart.
+- Session isolation: a workspace owns a list of named browser sessions. A pane uses one persistent Chromium partition for its entire lifetime. Panes in the same session share cookies and site storage; separate sessions keep them isolated.
 - Routine implementation choices stay within this document's scope. Maintainers decide remotes, data deletion and scope changes.
 
 ## Privacy constraints
@@ -32,7 +32,7 @@ HTTP authentication decision (2026-12-09, operator):
 
 > feature request. basic auth popup not working
 
-Show a guest-only prompt with pane and challenge identity, an unencrypted-HTTP warning, and retry or cancel. This is not saved-credential or role-login management: the app clears the fields immediately and Chromium only caches HTTP authentication in the pane’s partition until the app quits.
+Show a guest-only prompt with pane and challenge identity, an unencrypted-HTTP warning, and retry or cancel. The app clears the fields immediately. Chromium only caches HTTP authentication in the browser session until the app quits.
 
 ## Assumptions
 
@@ -50,7 +50,7 @@ Using a controlled test application: two panes are logged in as different roles 
 
 ## First slice
 
-1. **Panes and sessions:** add, rename, remove panes; each has a label (role), a start URL and its own persistent session; pane list survives restart; basic per-pane URL bar, back, forward, reload.
+1. **Panes and sessions:** add, rename and remove panes. Each has a label (role), a start URL and a persistent browser session. Pane setup survives restart. See [Named browser sessions](#named-browser-sessions) for the current session controls.
 2. **Annotate:** toggle pick mode on a pane; hovering highlights elements; clicking captures the element without triggering the page's own click handler; the reviewer writes a note.
    Captured: pane label, page URL and title, a CSS selector, tag, trimmed text, a few identifying attributes (`id`, `data-testid`, `aria-label`, `name`, `role`, `href`), bounding box, viewport size, timestamp.
 3. **Screenshot:** each annotation stores a PNG of the pane with the element outlined. Skipped, and recorded as skipped, when the page URL matches the sensitive-path list (default: login, MFA/two-factor, recovery paths; editable).
@@ -69,8 +69,8 @@ Observed cause of the first item: the screenshot is taken automatically when an 
 3. **General notes:** add a note not tied to any page or element. It may optionally name a pane (role); it has no URL, selector or screenshot. It queues, copies and exports with the rest.
 4. **Hide and resize panes:** hide a pane to a compact strip and restore it later without closing it or losing its session or page. Resize panes by dragging the gap between them; each pane also has width presets for responsive checks (e.g. 390 mobile, 768 tablet, 1280 desktop, fill). Hidden state and widths survive restart.
 5. **Hide the chrome:** toggles, with keyboard shortcuts, to hide the findings sidebar, the app top bar, and the per-pane toolbars, so the panes get the whole window.
-6. **Open links in a new pane:** right-clicking a link in a pane offers "Open in new pane", "Open here" and "Open in system browser". Links that would open a new window (`target=_blank`, `window.open`) open a new pane instead of being blocked. A pane opened this way uses the same login session as the pane it came from (same role), is labelled after it (e.g. "Admin 2"), and is placed next to it.
-7. **Pane context:** each pane has editable free-text context (e.g. "admin@org.example.test, Admin, MFA off, Example Org"), saved with the pane and shown on it. Copy for agent, per-card Copy and Export include it: Markdown and JSON carry a "Panes" section with each referenced pane's label and context as of sending, and every finding points to its pane. A finding whose pane was removed keeps the context its pane had when the finding was captured. The field hint says not to put passwords or secrets in it. Panes opened from links start with a copy of their source pane's context.
+6. **Open links in a new pane:** right-clicking a link in a pane offers "Open in new pane", "Open in session", "Open here" and "Open in system browser". Links that would open a new window (`target=_blank`, `window.open`) open a new pane instead. Unless the reviewer picks another session, the new pane shares the source's session. It is labelled after the source (e.g. "Admin 2") and tiles beside it when there is room.
+7. **Pane context:** each pane has editable free-text context (e.g. "Admin, MFA off, Example Org"), saved with the pane and shown on it. Copy for agent, per-card Copy and Export include it alongside the pane label and session name. Findings whose panes were removed use capture-time snapshots. The field hint says not to put passwords or secrets in it. Panes opened from links start with a copy of their source pane's context.
 8. **Filter and select before sending:** the findings list filters by pane/role, status (not sent / sent / all), kind (element / general note) and free-text search over note, text, URL and selector. Each card has a checkbox; "Select all shown" and "Clear selection" act on the filtered list. With a selection, Copy for agent and Export batch act on the selected findings only and their buttons show the count; with no selection they act on all unsent findings, as before. Selecting an already-sent finding is allowed and re-sends it (its sent time updates). Filters and selection are view state and need not survive restart.
 
 ## Third slice: archive
@@ -98,7 +98,7 @@ Visual reference: `docs/design/compact-layout/` (`a-default`, `b-three-roles-pic
 4. **Findings rail (300px):** header (title, unsent count, "+ Note", collapse); "Copy for agent (n)" as the primary button plus Export; one search box with filter chips for archive, status, pane and kind instead of labelled selects; one selection line (count, Select shown, Clear, Archive selection, Archive all sent); compact cards (checkbox, role dot and label, tag, status on the right, note, one-line selector, small thumbnail on the right that opens full size, existing card actions in a compact form); last export as a one-line footer with Copy path. No long hint paragraph; its meaning moves to the Copy button's tooltip.
 5. **Collapsed rail:** a 44px strip with expand, unsent count, "+ Note" and Copy for agent.
 
-Role colour is the one new piece of state Part 1 needs: each pane gets a colour from a fixed palette, assigned at creation as the next unused one (existing panes migrate in order), changeable in Edit; panes opened from links take their source pane's colour.
+The role colour comes from the pane's session. The first unused palette colour is assigned to each new session, wrapping after all six are used. Changing a session colour updates all its panes.
 
 **Part 2 (implemented):**
 
@@ -151,11 +151,11 @@ Operator decisions, verbatim:
 
 The [workspace design](../design/workspaces/) is the visual reference. Existing panes and findings become **My workspace** without changing the panes' sessions. Workspaces save their panes, context, URLs, bookmarks, split layout and parked panes. Nested folders organise workspaces. Click the workspace name to open the switcher and Library, or press Space in opt-in workspace mode.
 
-Switching parks live panes. Up to 16 panes can stay live across all workspaces; nothing sleeps automatically to make room. Explicit sleep keeps pane setup, URL and login but loses the live page state. Duplicating a workspace or folder copies pane setup and layout, sharing each source pane's existing browser partition, but copies no findings. Ordinary new panes still get independent partitions; link-opened and shared-login copies still use their source partition. Neither deletion nor sleep clears browser site data.
+Switching parks live panes. Up to 16 panes can stay live across all workspaces; nothing sleeps automatically to make room. Explicit sleep keeps pane setup, URL and login but loses the live page state. Duplicating a workspace or folder copies pane setup, layout and sessions without copying findings. The copied sessions share the source partitions and stay signed in. Deleting a workspace or sleeping its panes does not clear browser site data.
 
 Folder overviews list their workspaces with pane and active/unsent findings counts. The findings rail and its existing Copy for agent and Export batch actions scope to the workspace or folder. Deleting a workspace removes its pane setup and saved links and closes its running panes. Keep its notes and screenshots under **Unfiled notes**, or permanently delete them. Site data and existing exports remain untouched.
 
-Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model. Workspace file import/export and its management-menu item, the app icon, agent access, and named/shared or per-role login management are out of scope. Agent access is next; credential/login management comes last.
+Folders and workspaces are generic: there are no scenario steps, pass/fail results or progress model. Workspace file import/export and its management-menu item are out of scope.
 
 Status: implemented. See [local use](../local-use.md#workspaces-and-folders) and the [capability checklist](../capabilities.md#workspaces-and-folders) for operation and automated proof.
 
@@ -182,7 +182,7 @@ Agents never get access to credentials or input values as fields, cookies, live 
 
 > Remember approvals across restarts instead (revocable in More › Agents)
 
-Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agents creating findings, credential/login management, workspace import/export and cloud services are out of scope. Credential/login management remains last.
+Creating issues, dispatching work to a fleet and other follow-up work are agent work; Lookover only records what the agent reports back. Agent-created findings, credential storage, workspace import/export and cloud services are out of scope.
 
 Existing intent (operator, 2026-12-04):
 
@@ -195,6 +195,17 @@ Setup feedback from the operator:
 > hmmm, isnt this too complex. can't we just have a single button to copy and paste. im not sure which is which
 
 **More → Agents** now remembers the client choice and has one **Copy setup** button. Each copy makes a fresh credential in the chosen client's format. Raw setup, the checkout CLI, and credential and archive options are under **Advanced**. First approval is where the reviewer chooses the scope and permission.
+
+## Named browser sessions
+
+The operator requested panes and links that can open in a chosen session. Sessions belong to one workspace; names and colours belong to the session rather than to individual panes. Duplicated workspaces copy those settings but share the original browser partitions.
+
+- **+ Pane** joins an existing session or creates one; a new session's name defaults to the pane label. **Open copy in session** opens the current address beside the source pane in another or a new session, inheriting its context and viewport width. The source keeps its live page.
+- A page link's **Open in session** submenu can open in an existing or a new session. A saved link can remember a session; when set, opening it creates a new pane in that session. Links without a session continue to open in a chosen or current pane.
+- **Sessions…** shows each session's name, colour and pane count. Reviewers can rename or recolour a session. Remove is available only when no pane in the workspace uses it, including parked and sleeping panes. Removing it clears its cookies, storage and caches unless another workspace still references the partition. The confirmation explains which applies. The removal is saved before Chromium clears the partition, so a failed save never signs anyone out; a failed clear is reported. Saved links keep their addresses and lose the removed session assignment.
+- On upgrade, each workspace gets one session per distinct stored partition. The first pane using that partition supplies the initial name and colour. Partition keys do not change. Exports, copies and scoped finding reads can show the session name, never the partition key or its browser data. Sensitive agent findings still omit pane context.
+
+Lookover does not store target credentials. See [Local use](../local-use.md#browser-sessions).
 
 ## Backlog (not scheduled)
 

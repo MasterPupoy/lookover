@@ -22,7 +22,7 @@ interface Fixture {
   relaunch(): Promise<void>
 }
 
-type AgentFinding = { id: string; note: string; state: FindingState }
+type AgentFinding = { id: string; note: string; state: FindingState; sessionName?: string }
 type Activity = { events: (FindingEvent & { findingId: string })[]; cursor: number }
 type FindingResult = { finding: AgentFinding }
 type WorkspaceInfoResult = { workspaces: WorkspaceInfo[] }
@@ -402,6 +402,11 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.deepEqual(await state(), beforeInfoRead)
     const { value: listed } = await tool<{ findings: AgentFinding[] }>(readonly.client, 'list_findings')
     assert.deepEqual(new Set(listed.findings.map(item => item.id)), new Set([copied.id, resolved.id, taken.id, archived.id, sensitive.id]))
+    const projected = listed.findings.find(item => item.id === resolved.id)!
+    assert.equal(projected.sessionName, 'Admin fixture')
+    assert(!JSON.stringify(projected).includes(admin.session), 'Agent reads must not expose the partition key')
+    assert.equal(listed.findings.find(item => item.id === sensitive.id)?.sessionName, undefined)
+    console.log('PASS scoped agent finding reads include session names without partition keys')
     const beforeReadOnlyAction = await finding(taken.id)
     await assert.rejects(tool(readonly.client, 'take_finding', { id: taken.id }))
     assert.deepEqual(await finding(taken.id), beforeReadOnlyAction)

@@ -1,5 +1,5 @@
 import { findingState } from './agent-findings'
-import { isSensitive, sensitivePageUrl } from './logic'
+import { isSensitive, sensitivePageUrl, snapshotPane } from './logic'
 import type { AppState, Finding } from './model'
 
 // This projection is also the input to search. Hidden capture fields cannot
@@ -14,10 +14,11 @@ export function agentFinding(state: AppState, finding: Finding) {
     takenBy: finding.takenBy, resolution: finding.resolution
   }
   if (sensitive) return { ...base, screenshot: 'skipped: sensitive path' as const }
-  const pane = state.workspaces.find(item => item.id === finding.workspaceId)?.panes.find(item => item.id === finding.paneId)
-  const role = pane?.label ?? finding.paneSnapshot?.label ?? finding.role
-  const paneContext = pane?.context ?? finding.paneSnapshot?.context
-  const context = { ...base, paneId: finding.paneId, role, paneContext }
+  const owner = state.workspaces.find(item => item.id === finding.workspaceId)
+  const pane = owner?.panes.find(item => item.id === finding.paneId)
+  const snapshot = owner && pane ? snapshotPane(owner, pane) : finding.paneSnapshot
+  const context = { ...base, paneId: finding.paneId, role: snapshot?.label ?? finding.role,
+    paneContext: snapshot?.context, sessionName: snapshot?.sessionName }
   if (finding.kind === 'general') return context
   return {
     ...context, url: sensitivePageUrl(finding.url), selector: finding.selector, tag: finding.tag,

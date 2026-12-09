@@ -4,7 +4,7 @@ import type { ReviewAPI, ReviewEvent } from '../shared/model'
 const api: ReviewAPI = {
   load: () => ipcRenderer.invoke('review:load'),
   changeWorkspace: (command, revision) => ipcRenderer.invoke('review:change-workspace', command, revision),
-  savePanes: (panes, revision, tiling) => ipcRenderer.invoke('review:panes', panes, revision, tiling),
+  savePanes: (panes, revision, tiling, newSessionName) => ipcRenderer.invoke('review:panes', panes, revision, tiling, newSessionName),
   saveChrome: chrome => ipcRenderer.invoke('review:chrome', chrome),
   saveTiling: (tiling, revision) => ipcRenderer.invoke('review:tiling', tiling, revision),
   workspaceSize: (width, height) => ipcRenderer.invoke('review:workspace-size', width, height),
@@ -13,7 +13,7 @@ const api: ReviewAPI = {
   associateGuest: (paneId, guestId) => ipcRenderer.invoke('review:associate', paneId, guestId),
   answerHttpAuth: (id, username, password) => ipcRenderer.send('review:answer-http-auth', id, username, password),
   navigatePane: (paneId, guestId, url) => ipcRenderer.invoke('review:navigate-pane', paneId, guestId, url),
-  openLink: (paneId, url, action) => ipcRenderer.invoke('review:open-link', paneId, url, action),
+  openLink: (paneId, url, action, target) => ipcRenderer.invoke('review:open-link', paneId, url, action, target),
   saveSensitivePaths: paths => ipcRenderer.invoke('review:sensitive', paths),
   capture: (paneId, guestId, selection) => ipcRenderer.invoke('review:capture', paneId, guestId, selection),
   editFinding: (id, note, scope, conflict) => ipcRenderer.invoke('review:edit', id, note, scope, conflict),

@@ -2,7 +2,7 @@
 
 A small desktop workspace for reviewing live web pages with coding agents.
 
-- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Each independently added pane has its own Chromium session, with persistent cookies and site storage.
+- Arrange live panes with splits, drag-and-drop, and Columns, Grid and Focus presets. Use named sessions to share a sign-in across panes or keep cookies and site storage separate.
 - Keep pane layouts, bookmarks, project info and findings in named workspaces and nested folders. Switch from the workspace name without reloading open pages.
 - Click an element to capture page context, a selector and an outlined screenshot, then annotate it in a note box beside the element.
 - Add general notes, filter and select findings, then batch-copy Markdown or export JSON, Markdown and PNGs for a workspace or folder.
@@ -32,7 +32,7 @@ These builds have **no trusted publisher signature or macOS notarization**. Down
 - **Windows:** on SmartScreen choose **More info → Run anyway** if you trust the download.
 - **Linux:** run `chmod +x ./<download>.AppImage`, then execute it. AppImages may require your distribution's FUSE compatibility package. Alternatively install the Debian package with `sudo apt install ./<download>.deb`. Do not disable Chromium's sandbox to work around an unsupported host.
 
-Choose **+ Pane**, enter a role label and a web app URL, then sign in inside that pane or answer its HTTP authentication prompt. Add another pane for a separate login. Panes opened from guest links and duplicated workspace panes share their source pane's login. Click the workspace name to switch or open the Library. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for workspaces, shortcuts and storage.
+Choose **+ Pane**, enter a role label and an HTTP(S) URL, then choose an existing session or **New session**. Sign in directly in the pane or answer its HTTP authentication prompt. To open the same page under a different login, choose **Open copy in session** from the pane menu. Use **Sessions…** in the workspace-name menu to rename, recolour or remove unused sessions. Use **Pick** to capture findings, then **Copy for agent** or **Export** when ready. See [local use](docs/local-use.md) for workspaces, shortcuts and storage.
 
 Choose **Info…** from the workspace-name menu or a workspace's Library menu to record its project directory, repo, environments and useful links. Batch hand-offs include info for the workspaces represented in the findings. Keep secrets out of it.
 
@@ -67,7 +67,7 @@ Data stays on your computer: pane settings, browser sessions, `state.json`, `age
 
 The app has **no telemetry and makes no outbound network calls of its own**; the web pages you open make their normal requests. Local MCP listens only on `127.0.0.1` while Lookover runs. The app has no cloud account, built-in agent or automatic updater. Guests have no Node integration, are blocked from the MCP endpoint, and are denied browser permissions. Sign in directly on the target page. When a guest receives an HTTP authentication challenge, the shell clears what you type as it passes it to Chromium; Lookover does not save, log, export or share it with agents. Chromium's HTTP auth cache is in memory and clears on app restart. Never put credentials in a URL, finding, workspace info or pane context.
 
-Sensitive paths skip screenshots and element text/attributes by default, including login, MFA and recovery pages. Other captures and copied/exported content can still contain private application data: review it before sharing. Removing a pane or workspace does not erase its browser session. Deleting a finding does not delete previous exports. To erase everything, quit the app and remove its data directory.
+Sensitive paths skip screenshots and element text/attributes by default, including login, MFA and recovery pages. Other captures and copied/exported content can still contain private application data: review it before sharing. Removing a pane or workspace does not erase its browser data. Removing an unused session does, unless another workspace still references that session. Deleting a finding does not delete previous exports. To erase everything, quit the app and remove its data directory.
 
 An approved agent receives only in-scope findings and workspace info. Finding data includes reviewer notes, selected capture context, saved PNGs, state and activity. Agents can read workspace info but cannot edit it. They cannot access live pages, cookies, site storage or browser sessions. Finding fields omit input values. Screenshots, including older captures, are sent unmasked and can show anything visible on the page, including typed values. Sensitive-path findings are shared without page details or imagery. An agent can retain what it receives, so approve only trusted local clients.
 

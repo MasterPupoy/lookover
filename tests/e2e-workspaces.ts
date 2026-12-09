@@ -423,7 +423,7 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
     const { state } = await window.review.load()
     const fill = Array.from({ length: 15 }, (_, index) => {
       const id = `budget-${index}`
-      return { ...state.panes[0], id, session: id, label: `Budget ${index + 1}` }
+      return { ...state.panes[0], id, label: `Budget ${index + 1}` }
     })
     await window.review.savePanes([...state.panes, ...fill], state.revision)
   })

@@ -4,8 +4,14 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Named browser sessions per workspace. Add panes to a session, open a page or pane copy in another session, and set a session for a saved link. Rename, recolour or remove unused sessions from **Sessions…**.
+- Finding exports, **Copy for agent**, and approved agent reads include session names without exposing browser data or partition keys.
+
 ### Changed
 
+- Pane colours come from their sessions. Existing panes keep their Chromium partitions and sign-ins on upgrade.
 - Parked pane chips use a small icon instead of the parked text, including in zen. Hover for the explanation or click to restore.
 
 ## [0.4.0] - 2026-12-09

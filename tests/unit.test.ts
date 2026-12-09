@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { buildSelector, cssEscape, defaultSensitivePaths, findingsToSend, initialState, isSensitive, matchesFinding, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, screenshotName } from '../src/shared/logic'
-import { DEFAULT_WORKSPACE_ID } from '../src/shared/library'
+import { DEFAULT_WORKSPACE_ID, storedState } from '../src/shared/library'
 import { roleColours, type ElementFinding, type GeneralFinding, type Pane } from '../src/shared/model'
-import { chromeSchema, panesSchema, stateSchema } from '../src/shared/schema'
+import { chromeSchema, stateSchema } from '../src/shared/schema'
 
 const { workspaces: _workspaces, folders: _folders, activeWorkspaceId: _active, liveWorkspaceIds: _live, ...legacyState } = initialState()
 
@@ -100,16 +100,34 @@ describe('role colours', () => {
       id: `pane-${index}`, label: `Pane ${index}`, startUrl: 'http://localhost/',
       ...(index === 1 ? { colour: roleColours[3] } : {})
     }))
-    const panes = panesSchema.parse(legacy)
-    expect(panes.map(pane => pane.colour)).toEqual([
+    const state = stateSchema.parse({ ...legacyState, panes: legacy })
+    expect(state.workspaces[0].sessions.map(session => session.colour)).toEqual([
       roleColours[0], roleColours[3], roleColours[1], roleColours[2],
       roleColours[4], roleColours[5], roleColours[0], roleColours[1]
     ])
-    const state = stateSchema.parse({ ...legacyState, panes: legacy })
-    expect(state.panes).toEqual(panes)
-    expect(() => panesSchema.parse([{ ...legacy[0], colour: '#000000' }])).toThrow()
+    expect(state.panes.map(pane => pane.session)).toEqual(legacy.map(pane => pane.id))
     expect(() => stateSchema.parse({ ...legacyState, panes: [{ ...legacy[0], colour: '#000000' }] })).toThrow()
   })
+})
+
+test('nested legacy workspaces keep distinct partition keys and take names and colours from their first panes', () => {
+  const initial = storedState(initialState())
+  const [owner] = initial.workspaces
+  const { sessions: _sessions, ...legacy } = owner
+  const pane = { id: 'admin', label: 'Admin review', session: 'LegacyAdmin', startUrl: 'https://app.example.test/', colour: roleColours[3] }
+  const loaded = stateSchema.parse({ ...initial, workspaces: [
+    { ...legacy, panes: [pane, { ...pane, id: 'admin-copy', label: 'Reports', colour: roleColours[1] }] },
+    { ...legacy, id: 'duplicate', panes: [{ ...pane, id: 'other-admin', label: 'Other admin', colour: roleColours[2] }] }
+  ] })
+  expect(loaded.workspaces.map(item => item.sessions)).toEqual([
+    [{ id: 'LegacyAdmin', name: 'Admin review', colour: roleColours[3] }],
+    [{ id: 'LegacyAdmin', name: 'Other admin', colour: roleColours[2] }]
+  ])
+  expect(loaded.workspaces.flatMap(item => item.panes.map(pane => pane.session))).toEqual(['LegacyAdmin', 'LegacyAdmin', 'LegacyAdmin'])
+  expect(loaded.panes[0]).not.toHaveProperty('colour')
+  const saved = storedState(loaded)
+  expect(stateSchema.parse(saved)).toEqual(loaded)
+  expect(() => stateSchema.parse({ ...saved, workspaces: [{ ...saved.workspaces[0], sessions: [] }, saved.workspaces[1]] })).toThrow()
 })
 
 describe('zen chrome state', () => {
@@ -174,7 +192,7 @@ test('defaults legacy profiles without panes to an empty split tree and rejects 
 })
 
 describe('slice two export and migration', () => {
-  const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: 'current context', colour: roleColours[0] }
+  const pane: Pane = { id: 'admin', label: 'Current admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: 'current context' }
   const general: GeneralFinding = { kind: 'general', id: 'general', workspaceId: DEFAULT_WORKSPACE_ID, note: 'General observation', timestamp: finding.timestamp }
 
   test('migrates legacy panes and findings including sent time', () => {
@@ -185,9 +203,10 @@ describe('slice two export and migration', () => {
       findings: [{ ...oldFinding, id: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606', screenshot: '7fb965d6-9ce0-48a0-afc6-89a5f08bc606.png', exportedAt }],
       sensitivePaths: [], lastExport: null
     })
-    expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: '', colour: roleColours[0] })
+    expect(state.panes[0]).toEqual({ id: 'admin', label: 'Admin', startUrl: 'http://localhost/', session: 'admin', width: 'fill', context: '' })
+    expect(state.workspaces[0].sessions).toEqual([{ id: 'admin', name: 'Admin', colour: roleColours[0] }])
     expect(state.findings[0]).toMatchObject({ kind: 'element', workspaceId: state.activeWorkspaceId, exportedAt,
-      paneSnapshot: { id: 'admin', label: 'Admin', context: '' } })
+      paneSnapshot: { id: 'admin', label: 'Admin', context: '', sessionName: 'Admin' } })
     expect(state.findings[0].archivedAt).toBeUndefined()
     expect(state.chrome).toEqual(initialState().chrome)
   })
@@ -207,18 +226,21 @@ describe('slice two export and migration', () => {
     for (const field of ['url', 'selector', 'screenshot']) expect(first).not.toHaveProperty(field)
   })
 
-  test('exports current pane context and groups removed snapshots by context', () => {
-    const snapshot = { id: 'admin', label: 'Old admin', context: 'old context' }
+  test('exports current pane context and session name and groups removed snapshots by both', () => {
+    const snapshot = { id: 'admin', label: 'Old admin', context: 'old context', sessionName: 'Old session' }
     const first = { ...finding, paneSnapshot: snapshot }
     const second: GeneralFinding = { ...general, id: 'second', paneId: 'admin', paneSnapshot: snapshot }
     const third = { ...second, id: 'third', paneSnapshot: { ...snapshot, context: 'different context' } }
-    const live = prepareExport([first, second], [pane])
-    expect(live.panes).toEqual([{ id: 'admin', label: 'Current admin', context: 'current context', findingIds: ['test', 'second'] }])
+    const fourth = { ...second, id: 'fourth', paneSnapshot: { ...snapshot, sessionName: 'Renamed session' } }
+    const owner = { ...initialState().workspaces[0], panes: [pane], sessions: [{ id: pane.session, name: 'Admin session', colour: roleColours[0] }] }
+    const live = prepareExport([first, second], [owner])
+    expect(live.panes).toEqual([{ id: 'admin', label: 'Current admin', context: 'current context', sessionName: 'Admin session', findingIds: ['test', 'second'] }])
     expect(live.findings.every(record => !('paneSnapshot' in record))).toBe(true)
-    const removed = prepareExport([first, second, third], [])
+    const removed = prepareExport([first, second, third, fourth], [])
     expect(removed.panes).toEqual([
       { ...snapshot, findingIds: ['test', 'second'] },
-      { ...snapshot, context: 'different context', findingIds: ['third'] }
+      { ...snapshot, context: 'different context', findingIds: ['third'] },
+      { ...snapshot, sessionName: 'Renamed session', findingIds: ['fourth'] }
     ])
     expect(JSON.parse(JSON.stringify(removed)).panes).toEqual(removed.panes)
     const markdown = renderMarkdown(removed.findings, finding.timestamp, undefined, removed.panes)

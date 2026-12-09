@@ -14,28 +14,42 @@ const url = z.string().max(8192).transform((value, ctx) => {
 })
 const paneId = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/)
 const name = z.string().trim().min(1).max(120)
-const legacyPanesSchema = z.array(z.object({
+const paneSettings = z.object({
   id: paneId,
   label: z.string().max(120).transform(value => value.trim() || 'Unlabelled'),
   startUrl: url,
   wakeUrl: z.string().max(8192).optional(),
-  colour: z.enum(roleColours).optional(),
-  session: paneId.optional(),
-  hidden: z.boolean().default(false),
   width: z.union([z.literal('fill'), z.number().int().min(240).max(3840)]).default('fill'),
   context: z.string().max(20000).default('')
+})
+function paneList<T extends { id: string }>(schema: z.ZodType<T>) {
+  return z.array(schema).max(LIVE_PANE_LIMIT, `The ${LIVE_PANE_LIMIT}-pane limit is reached.`)
+    .refine(panes => new Set(panes.map(pane => pane.id)).size === panes.length, 'Duplicate pane IDs.')
+}
+const legacyPanesSchema = paneList(paneSettings.extend({
+  colour: z.enum(roleColours).optional(),
+  session: paneId.optional(),
+  hidden: z.boolean().default(false)
 }).transform(pane => ({ ...pane, session: pane.session ?? pane.id })))
-  .max(LIVE_PANE_LIMIT, `The ${LIVE_PANE_LIMIT}-pane limit is reached.`)
-  .refine(panes => new Set(panes.map(pane => pane.id)).size === panes.length, 'Duplicate pane IDs.')
-  .transform(panes => {
-    const used = panes.flatMap(pane => pane.colour ? [pane.colour] : [])
-    return panes.map(pane => {
-      const colour = pane.colour ?? nextRoleColour(used)
-      if (!pane.colour) used.push(colour)
-      return { ...pane, colour }
-    })
+export const panesSchema = paneList(paneSettings.extend({ session: paneId.nullable() }))
+const sessionSchema = z.object({ id: paneId, name, colour: z.enum(roleColours) })
+export const sessionNameSchema = name
+export const sessionTargetSchema = z.union([
+  z.strictObject({ sessionId: paneId }), z.strictObject({ newSession: name })
+]).optional()
+
+function migrateSessions(legacyPanes: z.infer<typeof legacyPanesSchema>) {
+  const first = new Map<string, typeof legacyPanes[number]>()
+  for (const pane of legacyPanes) if (!first.has(pane.session)) first.set(pane.session, pane)
+  const used = [...first.values()].flatMap(pane => pane.colour ? [pane.colour] : [])
+  const sessions = [...first.values()].map(pane => {
+    const colour = pane.colour ?? nextRoleColour(used)
+    if (!pane.colour) used.push(colour)
+    return { id: pane.session, name: pane.label, colour }
   })
-export const panesSchema = legacyPanesSchema.transform(panes => panes.map(({ hidden: _hidden, ...pane }) => pane))
+  const panes = legacyPanes.map(({ colour: _colour, hidden: _hidden, ...pane }) => pane)
+  return { panes, sessions }
+}
 const coordinate = z.number().finite().min(-1e7).max(1e7)
 export const selectionSchema = z.object({
   url, title: z.string().max(1000), selector: z.string().max(8192),
@@ -56,7 +70,7 @@ const findingBase = {
   exportedAt: z.iso.datetime().optional(),
   archivedAt: z.iso.datetime().optional(),
   ...findingAgentFields,
-  paneSnapshot: z.object({ id: paneId, label: z.string().max(120), context: z.string().max(20000) }).optional()
+  paneSnapshot: z.object({ id: paneId, label: z.string().max(120), context: z.string().max(20000), sessionName: name.optional() }).optional()
 }
 const legacyElementFinding = selectionSchema.extend({
   ...findingBase, kind: z.literal('element').default('element'),
@@ -105,13 +119,23 @@ export function parseTiling(value: unknown, panes: { id: string }[]): Tiling {
 }
 
 export const workspaceSizeSchema = z.number().int().min(0).max(65535)
-const linkSchema = z.object({ id: paneId, label: name, url })
+const linkSchema = z.object({ id: paneId, label: name, url, session: paneId.optional() })
 const folderSchema = z.object({ id: paneId, name, parentId: paneId.nullable() })
 const workspaceInfo = z.string().max(WORKSPACE_INFO_LIMIT).transform(info => info.trim() ? info : '')
-const savedWorkspaceSchema = z.object({
-  id: paneId, name, folderId: paneId.nullable(), panes: panesSchema, tiling: tilingSchema,
+const workspaceSettings = z.object({
+  id: paneId, name, folderId: paneId.nullable(), tiling: tilingSchema,
   lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema), info: workspaceInfo.default('')
-}).refine(item => validTiling(item.tiling, item.panes), 'Invalid pane layout.')
+})
+const savedWorkspaceSchema = z.union([
+  workspaceSettings.extend({ panes: paneList(paneSettings.extend({ session: paneId })), sessions: z.array(sessionSchema) }),
+  workspaceSettings.extend({ panes: legacyPanesSchema, sessions: z.never().optional() })
+    .transform(({ panes, sessions: _sessions, ...item }) => ({ ...item, ...migrateSessions(panes) }))
+]).refine(item => validTiling(item.tiling, item.panes), 'Invalid pane layout.')
+  .refine(item => {
+    const sessions = new Set(item.sessions.map(session => session.id))
+    return sessions.size === item.sessions.length && item.panes.every(pane => sessions.has(pane.session)) &&
+      item.links.every(link => !link.session || sessions.has(link.session))
+  }, 'Invalid workspace session references.')
 
 export const findingScopeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('workspace'), id: paneId }),
@@ -133,7 +157,10 @@ export const workspaceCommandSchema: z.ZodType<WorkspaceCommand> = z.discriminat
   z.strictObject({ kind: z.literal('sleep'), id: paneId }),
   z.strictObject({ kind: z.literal('delete'), id: paneId, keepNotes: z.boolean() }),
   z.strictObject({ kind: z.literal('saveLink'), label: name, url }),
-  z.strictObject({ kind: z.literal('deleteLink'), id: paneId })
+  z.strictObject({ kind: z.literal('deleteLink'), id: paneId }),
+  z.strictObject({ kind: z.literal('setLinkSession'), workspaceId: paneId, id: paneId, session: paneId.nullable() }),
+  z.strictObject({ kind: z.literal('editSession'), workspaceId: paneId, id: paneId, name, colour: z.enum(roleColours) }),
+  z.strictObject({ kind: z.literal('removeSession'), workspaceId: paneId, id: paneId, clearData: z.boolean() })
 ])
 
 const globalSchema = z.object({
@@ -142,25 +169,27 @@ const globalSchema = z.object({
 })
 
 function finishState(state: Omit<AppState, 'panes' | 'tiling' | 'liveWorkspaceIds'>): AppState {
-  const panes = new Map<string, Pane>()
+  const panes = new Map<string, { pane: Pane; sessionName?: string }>()
   const workspaces = state.workspaces.map(item => ({
     ...item,
     panes: item.panes.map(pane => {
       const { wakeUrl, ...settings } = pane
       const safe = wakeUrl && safeResumeUrl(wakeUrl, state.sensitivePaths)
       const result = safe ? { ...settings, wakeUrl: safe } : settings
-      panes.set(result.id, result)
+      panes.set(result.id, { pane: result, sessionName: item.sessions.find(session => session.id === pane.session)?.name })
       return result
     })
   }))
   const findings = state.findings.map(original => {
     const migrated = original.exportedAt && !original.sentAt ? { ...original, sentAt: original.exportedAt } : original
     const finding = migrated.kind === 'element' ? redactSensitiveFinding(migrated) : migrated
-    if (!finding.paneId || finding.paneSnapshot) return finding
-    const pane = panes.get(finding.paneId)
-    return { ...finding, paneSnapshot: {
-      id: finding.paneId, label: pane?.label ?? finding.role ?? 'Removed pane', context: pane?.context ?? ''
-    } }
+    if (!finding.paneId) return finding
+    const current = panes.get(finding.paneId)
+    if (finding.paneSnapshot?.sessionName || (!current && finding.paneSnapshot)) return finding
+    const snapshot = finding.paneSnapshot ?? {
+      id: finding.paneId, label: current?.pane.label ?? finding.role ?? 'Removed pane', context: current?.pane.context ?? ''
+    }
+    return { ...finding, paneSnapshot: { ...snapshot, ...(current?.sessionName ? { sessionName: current.sessionName } : {}) } }
   })
   return projectWorkspace({ ...state, workspaces, findings }, [state.activeWorkspaceId])
 }
@@ -244,7 +273,7 @@ const legacyStateSchema = globalSchema.extend({
   .transform(({ panes, tiling, layout, focusPaneId, findings, revision, chrome, lastExport, sensitivePaths }) => {
     const first = {
       ...blankWorkspace(DEFAULT_WORKSPACE_ID),
-      panes: panes.map(({ hidden: _hidden, ...pane }) => pane),
+      ...migrateSessions(panes),
       tiling: tiling ?? migrateTiling(layout, panes, focusPaneId)
     }
     const moved: Finding[] = findings.map(finding => ({ ...finding, workspaceId: first.id }))

@@ -12,6 +12,7 @@ import { assertGuestIsolation, assertLocalRequests, listenForGuestPreferences, p
 import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
 import { proveWorkspaces } from './e2e-workspaces'
 import { proveAgents } from './e2e-agents'
+import { proveSessions } from './e2e-sessions'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const authUser = 'reviewer'
@@ -301,7 +302,7 @@ async function proveExistingFixture(): Promise<void> {
     }
   }, { admin: ids[0], viewer: ids[1] }), true)
   console.log('PASS shell cannot associate a guest from a different pane partition')
-  assert.deepEqual((await page.evaluate(async () => (await window.review.load()).state)).panes.map(pane => pane.colour), ['#82bdff', '#ffb37a'])
+  assert.deepEqual((await stateNow()).workspaces[0].sessions.map(session => session.colour), ['#82bdff', '#ffb37a'])
   const openRatio = await guestAreaRatio()
   assert(await page.locator('.selection-actions').evaluate(element => {
     const row = element.getBoundingClientRect()
@@ -349,7 +350,7 @@ async function proveExistingFixture(): Promise<void> {
   await addPane('Approver', 'admin')
   const approverId = (await guestIds())[2]
   await waitRole(approverId, 'admin')
-  assert.equal((await page.evaluate(async () => (await window.review.load()).state)).panes[2].colour, '#c9b3ff')
+  assert.equal((await stateNow()).workspaces[0].sessions[2].colour, '#c9b3ff')
   await page.locator('.pane').nth(2).getByLabel('Viewport width').selectOption('390')
   await page.waitForFunction(async () => await (document.querySelectorAll('webview')[2] as Electron.WebviewTag).executeJavaScript('window.innerWidth') === 390)
   for (const label of await page.locator('.pane-label').all()) assert(await label.isVisible(), 'Each unfocused pane toolbar keeps its role label')
@@ -393,7 +394,8 @@ async function proveExistingFixture(): Promise<void> {
   const failedWrites = await page.evaluate(async () => {
     const before = (await window.review.load()).state
     const operations = [
-      () => window.review.savePanes([...before.panes, { id: 'failed-pane', label: 'Failed pane', startUrl: before.panes[0].startUrl, session: 'failed-pane', width: 'fill', context: '', colour: before.panes[0].colour }], before.revision),
+      () => window.review.savePanes([...before.panes, { id: 'failed-pane', label: 'Failed pane', startUrl: before.panes[0].startUrl,
+        session: null, width: 'fill', context: '' }], before.revision, undefined, 'Failed session'),
       () => window.review.saveSensitivePaths([...before.sensitivePaths, '/injected-sensitive']),
       () => window.review.editFinding(before.findings[0].id, 'Injected failed note'),
       () => window.review.deleteFinding(before.findings[0].id),
@@ -628,9 +630,9 @@ async function proveExistingFixture(): Promise<void> {
   const viewerScroll = await guestValue(viewerId, 'window.scrollY')
   await paneMenu(1, 'Edit')
   await page.locator('#pane-context').fill('Viewer role context, edited')
-  await page.locator('#pane-colour').selectOption('#7fdcaa')
+  assert(await page.locator('#pane-session').isDisabled(), 'Edit must not offer a live session move')
   await page.getByRole('button', { name: 'Save pane', exact: true }).click()
-  await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes[1].colour === '#7fdcaa' && state.panes[1].context === 'Viewer role context, edited'))
+  await page.waitForFunction(() => window.review.load().then(({ state }) => state.panes[1].context === 'Viewer role context, edited'))
   assert.equal((await guestIds())[1], viewerId)
   assert.equal(await guestValue(viewerId, 'window.markerForHide'), 'still-here')
   const adminPane = page.locator('.pane').first()
@@ -700,14 +702,12 @@ async function proveExistingFixture(): Promise<void> {
   assert.equal(linked[2].label, 'Viewer 2')
   assert.equal(linked[2].session, linked[1].session)
   assert.equal(linked[2].context, linked[1].context)
-  assert.equal(linked[2].colour, linked[1].colour)
   await waitRole((await guestIds())[2], 'viewer')
   await page.evaluate(({ id, url }) => window.review.openLink(id, url, 'pane'), { id: linked[1].id, url: `${base}/menu` })
   linked = (await page.evaluate(async () => (await window.review.load()).state)).panes
   assert.equal(linked[2].label, 'Viewer 3')
   assert.equal(linked[2].session, linked[1].session)
   assert.equal(linked[2].context, linked[1].context)
-  assert.equal(linked[2].colour, linked[1].colour)
   assert.equal(linked[3].label, 'Viewer 2')
   const rejected = await page.evaluate(async ({ id }) => {
     try { await window.review.openLink(id, 'javascript:alert(1)', 'external'); return false } catch { return true }
@@ -1140,7 +1140,9 @@ async function proveExistingFixture(): Promise<void> {
 
   const oldState = await stateNow()
   await application!.close(); application = undefined
-  const oldPanes = oldState.panes.map((pane, index) => ({ ...pane, hidden: index === 2 }))
+  const oldPanes = oldState.panes.map((pane, index) => ({
+    ...pane, hidden: index === 2, colour: oldState.workspaces[0].sessions.find(item => item.id === pane.session)!.colour
+  }))
   const { revision, sensitivePaths, lastExport, chrome } = oldState
   const oldFindings = oldState.findings.map(({
     workspaceId: _workspaceId, sentAt: _sentAt, takenBy: _takenBy, resolution: _resolution, history: _history, ...finding
@@ -1174,7 +1176,7 @@ async function proveExistingFixture(): Promise<void> {
   assert.equal(copiedPane.width, migrated.panes[1].width)
   await waitRole((await guestIds()).at(-1)!, 'viewer')
   await paneMenu(1, 'Split below')
-  await page.locator('#tile-choice').getByRole('button', { name: 'New pane · own session', exact: true }).click()
+  await page.locator('#tile-choice').getByRole('button', { name: 'New pane · choose session', exact: true }).click()
   await page.locator('#pane-label').fill('Independent')
   await page.locator('#pane-url').fill(base)
   await page.getByRole('button', { name: 'Save pane', exact: true }).click()
@@ -1401,7 +1403,7 @@ async function proveExistingFixture(): Promise<void> {
     const panes = [...state.panes]
     while (panes.length < 16) {
       const id = `cap-${panes.length}`
-      panes.push({ ...template, id, session: id, label: id })
+      panes.push({ ...template, id, label: id })
     }
     await window.review.savePanes(panes, state.revision)
     try { await window.review.openLink(template.id, template.startUrl, 'pane'); return false } catch { return true }
@@ -1599,14 +1601,15 @@ async function proveGuestLoadFailure(): Promise<void> {
 }
 
 try {
+  const onlySessions = process.argv.includes('--sessions')
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
   const onlyHttpAuth = process.argv.includes('--http-auth')
   const onlyLoadFailure = process.argv.includes('--load-failure')
-  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await proveExistingFixture()
-  if (!onlyWorkspaces && !onlyAgents && !onlyLoadFailure) await proveHttpAuth()
-  if (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveGuestLoadFailure()
-  if (!onlyHttpAuth && !onlyLoadFailure && (!onlyAgents || onlyWorkspaces)) {
+  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await proveExistingFixture()
+  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyLoadFailure) await proveHttpAuth()
+  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth) await proveGuestLoadFailure()
+  if (!onlySessions && !onlyHttpAuth && !onlyLoadFailure && (!onlyAgents || onlyWorkspaces)) {
     const workspacesData = join(userData, 'workspace-library')
     await launch(workspacesData)
     await proveWorkspaces({
@@ -1619,7 +1622,7 @@ try {
     })
     await application!.close(); application = undefined
   }
-  if (!onlyHttpAuth && !onlyLoadFailure && (!onlyWorkspaces || onlyAgents)) {
+  if (!onlySessions && !onlyHttpAuth && !onlyLoadFailure && (!onlyWorkspaces || onlyAgents)) {
     const agentData = join(userData, 'agent-access')
     await launch(agentData)
     await proveAgents({
@@ -1629,6 +1632,16 @@ try {
         await application!.close(); application = undefined
         await launch(agentData)
       }
+    })
+  }
+  if (onlySessions || (!onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure)) {
+    if (application) { await application.close(); application = undefined }
+    const data = join(userData, 'named-sessions')
+    await launch(data)
+    await proveSessions({
+      page: () => page, app: () => application!, data, base, guestIds, guestValue, waitRole, pointer: pointAtElement,
+      close: async () => { await application!.close(); application = undefined },
+      launch: () => launch(data)
     })
   }
   console.log('PASS e2e complete (temporary userData only)')

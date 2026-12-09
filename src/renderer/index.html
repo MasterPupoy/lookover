@@ -140,8 +140,18 @@
     <p class="hint">Use HTTP or HTTPS. Sign in inside the pane; never enter credentials in a URL.</p>
     <label>Pane context<textarea id="pane-context" rows="4" maxlength="20000" aria-describedby="pane-context-hint" placeholder="Role, organization, account used, relevant settings…"></textarea></label>
     <p id="pane-context-hint" class="hint">Include useful review context, but no passwords or secrets.</p>
-    <label>Role colour<select id="pane-colour"></select></label>
+    <label>Session<select id="pane-session" aria-describedby="pane-session-hint"></select></label>
+    <label id="pane-session-name-field">New session name<input id="pane-session-name" maxlength="120" placeholder="Defaults to the pane label"></label>
+    <p id="pane-session-hint" class="hint">Panes in one session share sign-ins and site data.</p>
+    <p id="pane-error" class="note-error" role="alert" hidden></p>
     <div class="actions"><button type="button" data-close="pane-dialog">Cancel</button><button type="submit" class="primary">Save pane</button></div>
+  </form></dialog>
+  <dialog id="new-link-session" aria-labelledby="new-link-session-heading"><form id="new-link-session-form">
+    <h2 id="new-link-session-heading">New session</h2>
+    <label>Session name<input id="new-link-session-name" maxlength="120" required autofocus></label>
+    <p class="hint">Opens a new pane with a separate sign-in. The original pane stays open.</p>
+    <p id="new-link-session-error" class="note-error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-close="new-link-session">Cancel</button><button class="primary">Open in new session</button></div>
   </form></dialog>
   <dialog id="http-auth" aria-labelledby="http-auth-heading" aria-describedby="http-auth-detail http-auth-retry http-auth-warning">
     <form id="http-auth-form" method="dialog" autocomplete="off">

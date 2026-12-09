@@ -18,9 +18,10 @@ const folders: WorkspaceFolder[] = [
 function workspace(id: string, count: number, folderId: string | null = null): Workspace {
   const panes = Array.from({ length: count }, (_, index) => ({
     id: `${id}-${index}`, label: `Role ${index + 1}`, startUrl: start, session: `${id}-session-${index}`,
-    width: 390, context: `${id} review context`, colour: roleColours[0]
+    width: 390, context: `${id} review context`
   }))
-  return { ...blankWorkspace(id, id, folderId), panes, tiling: preset('columns', panes.map(pane => pane.id), panes[0]?.id ?? null) }
+  const sessions = panes.map(pane => ({ id: pane.session, name: pane.label, colour: roleColours[0] }))
+  return { ...blankWorkspace(id, id, folderId), panes, sessions, tiling: preset('columns', panes.map(pane => pane.id), panes[0]?.id ?? null) }
 }
 
 function note(index: number, workspaceId: string | null, options: Partial<GeneralFinding> = {}): GeneralFinding {
@@ -57,7 +58,7 @@ test('nested scope uses all descendant workspaces and never includes Unfiled not
   expect(findingsToSend(scoped, [archived.id, sent.id])).toEqual([archived, sent])
   expect(() => findingsToSend(scoped, [active.id, unrelated.id])).toThrow('no longer exists')
   expect(findingsToSend(inScope(state, { kind: 'unfiled' }), [unfiled.id])).toEqual([unfiled])
-  const prepared = prepareExport([active], saved.flatMap(item => item.panes))
+  const prepared = prepareExport([active], saved)
   expect(prepared.panes[0].context).toBe('second review context')
   const label = findingScopeLabel(state, { kind: 'workspace', id: 'second' })
   expect(label).toBe('Release / Approvals / Review / second')
@@ -141,7 +142,7 @@ test('duplicating a folder remaps its tree, link and pane IDs without waking or 
 test('create from current copies setup and can move unsent findings without reusing pane IDs', () => {
   const a = workspace('a', 1)
   a.panes[0].wakeUrl = 'https://example.test/old-wake'
-  const attached = { paneId: 'a-0', paneSnapshot: { id: 'a-0', label: 'Role 1', context: 'Original' } }
+  const attached = { paneId: 'a-0', paneSnapshot: { id: 'a-0', label: 'Role 1', context: 'Original', sessionName: 'Role 1' } }
   const workspaceNotes = [note(1, 'a', attached), note(2, 'a', { archivedAt: now }), note(3, 'a', { ...attached, sentAt: now })]
   const original = appWith([a], ['a'], workspaceNotes)
   const fx = effects({ 'a-0': current })
@@ -163,6 +164,23 @@ test('create from current copies setup and can move unsent findings without reus
   expect(next.workspaces[0]).toBe(a)
   expect(next.liveWorkspaceIds).toEqual(['a', copied.id])
   expect(stateSchema.parse(storedState(next)).findings).toEqual(next.findings)
+})
+
+test('session removal refuses sleeping panes and protects Chromium paths shared by legacy case variants', () => {
+  const a = workspace('a', 1)
+  const id = a.sessions[0].id
+  const other = workspace('b', 0)
+  other.sessions = [{ ...a.sessions[0], id: id.toUpperCase() }]
+  const state = appWith([other, a])
+  const remove = { kind: 'removeSession', workspaceId: a.id, id, clearData: false } as const
+  expect(() => applyWorkspaceCommand(state, remove, effects())).toThrow('Remove all panes')
+  const unused = { ...a, panes: [], tiling: preset('columns', [], null), links: [{ id: 'bookmark', url: start, label: 'Bookmark', session: id }] }
+  const withoutPane = appWith([other, unused])
+  expect(() => applyWorkspaceCommand(withoutPane, { ...remove, clearData: true }, effects())).toThrow('Session sharing changed')
+  const removed = applyWorkspaceCommand(withoutPane, remove, effects())
+  expect(removed.workspaces[0].sessions).toEqual(other.sessions)
+  expect(removed.workspaces[1].sessions).toEqual([])
+  expect(removed.workspaces[1].links).toEqual([{ id: 'bookmark', url: start, label: 'Bookmark' }])
 })
 
 test('manages folders and links, and keeps or deletes workspace notes without affecting other notes', () => {

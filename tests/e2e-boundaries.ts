@@ -134,8 +134,8 @@ export async function assertLocalRequests(log: string, origin: string, data: str
   console.log('PASS built app startup, browsing, capture and hand-off make no non-fixture network requests')
 }
 
-export async function readLinkMenu(app: ElectronApplication, rightClick: () => Promise<void>): Promise<string[]> {
-  await app.evaluate(({ Menu }) => {
+export async function readLinkMenu(app: ElectronApplication, rightClick: () => Promise<void>, choice?: [string, string]): Promise<string[]> {
+  await app.evaluate(({ Menu, BrowserWindow }, choice) => {
     const popup = Menu.prototype.popup
     const observed = Promise.withResolvers<string[]>()
     Object.assign(Menu, { fixtureMenuLabels: observed.promise })
@@ -144,13 +144,22 @@ export async function readLinkMenu(app: ElectronApplication, rightClick: () => P
       observed.reject(new Error('Right-click did not open a native guest link menu'))
     }, 5000)
     void observed.promise.catch(() => undefined)
-    // Save the menu built by the real context-menu handler without showing native UI.
+    // Inspect or select an item from the native menu built for the real right-click.
     Menu.prototype.popup = function (this: Electron.Menu) {
       Menu.prototype.popup = popup
       clearTimeout(timer)
+      const parent = this.items.find(item => item.label === choice?.[0])
+      const selected = parent?.submenu?.items.find(item => item.label === choice?.[1])
+      if (selected) {
+        const window = BrowserWindow.getAllWindows()[0]
+        Reflect.apply(selected.click, selected, [{}, window, window.webContents])
+      } else if (choice) {
+        observed.reject(new Error('Native menu did not offer the requested session.'))
+        return
+      }
       observed.resolve(this.items.map(item => item.label))
     }
-  })
+  }, choice)
   await rightClick()
   return await app.evaluate(({ Menu }) => Reflect.get(Menu, 'fixtureMenuLabels'))
 }

@@ -3,6 +3,8 @@ import type { AgentCommand, AgentConfig, AgentStatus, FindingAgentFields, NoteCo
 
 export const roleColours = ['#82bdff', '#ffb37a', '#c9b3ff', '#7fdcaa', '#ff9fc6', '#f2d675'] as const
 export type RoleColour = typeof roleColours[number]
+export interface Session { id: string; name: string; colour: RoleColour }
+export type SessionTarget = { sessionId: string } | { newSession: string }
 
 export interface Pane {
   id: string
@@ -12,9 +14,8 @@ export interface Pane {
   session: string
   width: number | 'fill'
   context: string
-  colour: RoleColour
 }
-export interface SavedLink { id: string; label: string; url: string }
+export interface SavedLink { id: string; label: string; url: string; session?: string }
 export interface WorkspaceFolder { id: string; name: string; parentId: string | null }
 export const WORKSPACE_INFO_LIMIT = 10_000
 export interface Workspace {
@@ -23,6 +24,7 @@ export interface Workspace {
   info?: string
   folderId: string | null
   panes: Pane[]
+  sessions: Session[]
   tiling: Tiling
   lastOpenedAt: string | null
   links: SavedLink[]
@@ -40,7 +42,10 @@ export type WorkspaceCommand =
   | { kind: 'sleep'; id: string }
   | { kind: 'delete'; id: string; keepNotes: boolean }
   | { kind: 'saveLink'; label: string; url: string }
+  | { kind: 'setLinkSession'; workspaceId: string; id: string; session: string | null }
   | { kind: 'deleteLink'; id: string }
+  | { kind: 'editSession'; workspaceId: string; id: string; name: string; colour: RoleColour }
+  | { kind: 'removeSession'; workspaceId: string; id: string; clearData: boolean }
 export interface Box { x: number; y: number; width: number; height: number }
 export interface Selection {
   url: string
@@ -53,7 +58,7 @@ export interface Selection {
   viewport: { width: number; height: number }
   timestamp: string
 }
-export interface PaneSnapshot { id: string; label: string; context: string }
+export interface PaneSnapshot { id: string; label: string; context: string; sessionName?: string }
 export interface ExportPane extends PaneSnapshot { findingIds: string[] }
 export interface WorkspaceInfo { id: string; name: string; info: string }
 export interface FindingFilter {
@@ -132,11 +137,12 @@ export type ReviewEvent =
   | { kind: 'agents'; status: AgentStatus }
   | { kind: 'httpAuth'; challenge: HttpAuthChallenge }
   | { kind: 'httpAuthDismissed'; id: string }
+  | { kind: 'newLinkSession'; paneId: string; url: string }
 export type LinkAction = 'pane' | 'here' | 'external'
 export interface ReviewAPI {
   load(): Promise<{ state: AppState; guestPreload: string; userData: string }>
   changeWorkspace(command: WorkspaceCommand, revision: number): Promise<AppState>
-  savePanes(panes: Pane[], revision: number, tiling?: Tiling): Promise<AppState>
+  savePanes(panes: Array<Omit<Pane, 'session'> & { session: string | null }>, revision: number, tiling?: Tiling, newSessionName?: string): Promise<AppState>
   saveChrome(chrome: ChromeState): Promise<AppState>
   saveTiling(tiling: Tiling, revision: number): Promise<AppState>
   workspaceSize(width: number, height: number): Promise<void>
@@ -145,7 +151,7 @@ export interface ReviewAPI {
   associateGuest(paneId: string, guestId: number): Promise<void>
   answerHttpAuth(id: string, username?: string, password?: string): void
   navigatePane(paneId: string, guestId: number, url: string): Promise<void>
-  openLink(paneId: string, url: string, action: LinkAction): Promise<AppState>
+  openLink(paneId: string, url: string | null, action: LinkAction, target?: SessionTarget): Promise<AppState>
   saveSensitivePaths(paths: string[]): Promise<AppState>
   capture(paneId: string, guestId: number, selection: Selection): Promise<AppState>
   editFinding(id: string, note: string, scope?: FindingScope, conflict?: NoteConflictChoice): Promise<AppState>

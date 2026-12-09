@@ -133,6 +133,8 @@ body:has(.app-header[hidden]) .lo-ws-dialog.lo-ws-drawer { inset-block-start: 6p
 .lo-ws-overview-row + .lo-ws-overview-row { border-top: 1px solid #263243; }
 .lo-ws-overview-name { display: grid; overflow-wrap: anywhere; }
 .lo-ws-overview-list > .lo-ws-muted { padding: 8px 0; }
+.lo-ws-session-list .lo-ws-overview-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.lo-ws-session-list .lo-ws-overview-row > button { grid-area: auto; }
 @media (max-width: 520px) {
   .lo-ws-result { flex-wrap: wrap; gap: 0 5px; }
   .lo-ws-fields { grid-template-columns: minmax(0, 1fr); }

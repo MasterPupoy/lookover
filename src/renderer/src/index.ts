@@ -1,6 +1,6 @@
 import './style.css'
-import { chromeShortcuts, roleColours, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type RoleColour, type Selection, type WorkspaceCommand } from '../../shared/model'
-import { copyPane, findingsToSend, matchesFinding, nextRoleColour, pageUrl } from '../../shared/logic'
+import { chromeShortcuts, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type WorkspaceCommand } from '../../shared/model'
+import { copyPane, findingsToSend, matchesFinding, pageUrl } from '../../shared/logic'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
 import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
 import { placeInlineNote } from './inline-note'
@@ -25,7 +25,7 @@ let sending = false
 const selected = new Set<string>()
 let scope: FindingScope
 let scopedFindings: Finding[] = []
-const knownPanes = new Map<string, Pane>()
+const knownPanes = new Map<string, { pane: Pane; session: Session }>()
 interface PaneView {
   element: HTMLElement
   page: HTMLElement
@@ -59,10 +59,13 @@ const directions = [['left', 'Left'], ['below', 'Down'], ['above', 'Up'], ['righ
 const mac = /Mac/i.test(navigator.platform)
 document.body.classList.toggle('mac', mac)
 const formatChord = (chord: string) => `${mac ? 'Cmd' : 'Ctrl'}+${chord}`
-const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
-for (const [index, colour] of roleColours.entries()) {
-  $<HTMLSelectElement>('pane-colour').add(new Option(colourNames[index], colour))
-}
+const activeWorkspace = () => state.workspaces.find(item => item.id === state.activeWorkspaceId)!
+const paneSession = $<HTMLSelectElement>('pane-session')
+const paneSessionName = $<HTMLInputElement>('pane-session-name')
+const linkSessionDialog = $<HTMLDialogElement>('new-link-session')
+const linkSessionName = $<HTMLInputElement>('new-link-session-name')
+let pendingLinkSession: { paneId: string; url: string | null } | undefined
+paneSession.addEventListener('change', () => { $('pane-session-name-field').hidden = !!paneSession.value })
 function closeMenus(): void {
   for (const menu of document.querySelectorAll<HTMLElement>('.popup-menu:popover-open')) menu.hidePopover()
 }
@@ -110,12 +113,13 @@ function showHttpAuth(challenge: HttpAuthChallenge): void {
   const paneId = [...views].find(([, view]) => {
     try { return view.webview.getWebContentsId() === challenge.guestId } catch { return false }
   })?.[0]
-  const pane = paneId && knownPanes.get(paneId)
-  if (!pane) { api.answerHttpAuth(challenge.id); return }
+  const known = paneId && knownPanes.get(paneId)
+  if (!known) { api.answerHttpAuth(challenge.id); return }
+  const { pane, session } = known
   authId = challenge.id
   closeMenus()
   if (letterPickPane) endLetterPick()
-  httpAuth.style.setProperty('--role-colour', pane.colour)
+  httpAuth.style.setProperty('--role-colour', session.colour)
   $('http-auth-pane').textContent = pane.label
   $('http-auth-source').textContent = challenge.isProxy ? 'Proxy' : 'Server'
   const host = challenge.host.includes(':') && !challenge.host.startsWith('[') ? `[${challenge.host}]` : challenge.host
@@ -193,20 +197,22 @@ async function navigatePane(id: string, url: string): Promise<void> {
   await api.navigatePane(id, view.webview.getWebContentsId(), url)
 }
 
-function openSavedLink(url: string, paneId = state.tiling.current ?? undefined): void {
+function openSavedLink(link: SavedLink, paneId = state.tiling.current ?? undefined): void {
+  if (link.session) {
+    openNewPage(link.label, link.url, link.session)
+    return
+  }
   if (!paneId) return
   goTo(paneId)
-  act(() => navigatePane(paneId, pageUrl(url)))
+  act(() => navigatePane(paneId, pageUrl(link.url)))
 }
-function openWorkspaceInfoLink(url: string): void {
+function openNewPage(label: string, url: string, sessionId?: string): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
   act(async () => {
     const id = crypto.randomUUID()
-    const pane: Pane = {
-      id, session: id, label: new URL(url).hostname.slice(0, 120), startUrl: url, context: '', width: 'fill',
-      colour: nextRoleColour(state.panes.map(item => item.colour))
-    }
-    applyState(await api.savePanes([...state.panes, pane], state.revision, addTile(state.tiling, workspaceBounds(), id)))
+    applyState(await api.savePanes([
+      ...state.panes, { id, session: sessionId ?? null, label, startUrl: url, context: '', width: 'fill' }
+    ], state.revision, addTile(state.tiling, workspaceBounds(), id), sessionId ? undefined : label))
   })
 }
 const library = createLibrary({
@@ -219,7 +225,7 @@ const library = createLibrary({
     try { return view?.webview.getURL() } catch { return undefined }
   },
   openLink: openSavedLink,
-  openInfoLink: openWorkspaceInfoLink
+  openInfoLink: url => openNewPage(new URL(url).hostname.slice(0, 120), url)
 })
 function openAddPane(): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
@@ -241,7 +247,11 @@ function applyState(next: AppState): void {
   state = next
   knownPanes.clear()
   for (const workspace of state.workspaces) {
-    for (const pane of workspace.panes) knownPanes.set(pane.id, pane)
+    for (const pane of workspace.panes) {
+      const session = workspace.sessions.find(item => item.id === pane.session)!
+      knownPanes.set(pane.id, { pane, session })
+      views.get(pane.id)?.element.style.setProperty('--role-colour', session.colour)
+    }
   }
   updateScopedFindings()
   if (letterPickPane && (!state.chrome.pickByLetter || letterPickPane !== state.tiling.current)) endLetterPick()
@@ -271,12 +281,23 @@ function openPane(pane?: Pane, split?: typeof splitRequest): void {
   $<HTMLInputElement>('pane-label').value = pane?.label || ''
   $<HTMLInputElement>('pane-url').value = pane?.startUrl || ''
   $<HTMLTextAreaElement>('pane-context').value = pane?.context || ''
-  $<HTMLSelectElement>('pane-colour').value = pane?.colour ?? nextRoleColour(state.panes.map(item => item.colour))
+  const sessions = activeWorkspace().sessions
+  paneSession.replaceChildren()
+  for (const session of sessions) {
+    if (!pane || pane.session === session.id) paneSession.add(new Option(session.name, session.id))
+  }
+  if (!pane) paneSession.add(new Option('New session', ''))
+  paneSession.value = pane?.session ?? ''
+  paneSession.disabled = !!pane
+  paneSessionName.value = ''
+  $('pane-session-name-field').hidden = !!pane
+  $('pane-session-hint').textContent = pane ? 'A live pane cannot change sessions. Use “Open copy in session” from its menu.' : 'Panes in one session share sign-ins and site data.'
+  $('pane-error').hidden = true
   $<HTMLDialogElement>('pane-dialog').showModal()
   $<HTMLInputElement>('pane-label').focus()
 }
 function findingLabel(finding: Finding): string {
-  return (finding.paneId ? knownPanes.get(finding.paneId)?.label : undefined) ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
+  return (finding.paneId ? knownPanes.get(finding.paneId)?.pane.label : undefined) ?? finding.paneSnapshot?.label ?? finding.role ?? 'General'
 }
 function openNote(finding: Finding): void {
   editingNote = { id: finding.id, scope, afterSequence: state.activityCursor ?? 0 }
@@ -559,6 +580,33 @@ function createPane(pane: Pane): PaneView {
   menuToggle.setAttribute('aria-expanded', 'false')
   menu.addEventListener('toggle', () => menuToggle.setAttribute('aria-expanded', String(menu.matches(':popover-open'))))
   const command = (name: string, action: () => void): HTMLButtonElement => button(name, () => { menu.hidePopover(); action() })
+  const sessionMenu = document.createElement('div')
+  sessionMenu.className = 'pane-session-options'
+  sessionMenu.id = `copy-session-${pane.id}`
+  sessionMenu.hidden = true
+  const copyInSession = button('Open copy in session ▸', () => {
+    sessionMenu.hidden = !sessionMenu.hidden
+    copyInSession.setAttribute('aria-expanded', String(!sessionMenu.hidden))
+    if (sessionMenu.hidden) return
+    sessionMenu.replaceChildren(...activeWorkspace().sessions.filter(item => item.id !== pane.session).map(item => {
+      const choose = command(item.name, () => openInSession(pane.id, null, item.id))
+      const swatch = document.createElement('span')
+      swatch.className = 'role-dot'
+      swatch.setAttribute('aria-hidden', 'true')
+      swatch.style.setProperty('--role-colour', item.colour)
+      choose.prepend(swatch, ' ')
+      return choose
+    }), command('New session…', () => showNewLinkSession(pane.id, null)))
+    sessionMenu.firstElementChild?.scrollIntoView({ block: 'nearest' })
+  })
+  copyInSession.setAttribute('aria-controls', sessionMenu.id)
+  copyInSession.setAttribute('aria-expanded', 'false')
+  menu.addEventListener('beforetoggle', event => {
+    if ((event as ToggleEvent).newState === 'closed') {
+      sessionMenu.hidden = true
+      copyInSession.setAttribute('aria-expanded', 'false')
+    }
+  })
   const letterPick = command('Pick by letter', () => {
     changeTiles(tiling => goToPane(tiling, pane.id), () => {
       void run(async () => {
@@ -575,6 +623,7 @@ function createPane(pane: Pane): PaneView {
     command('Maximise / restore', () => changeTiles(tiling => maximise(tiling, pane.id))),
     command('Park', () => changeTiles(tiling => parkPane(tiling, pane.id))),
     command('Open URL…', () => openUrl(pane.id)),
+    copyInSession, sessionMenu,
     command('Next viewport width', () => cycleWidth(pane.id)),
     command('Note on this pane', () => openGeneralNote(pane.id)),
     letterPick,
@@ -751,6 +800,43 @@ function movePane(id: string, direction: Direction): void {
   })
 }
 
+function openInSession(paneId: string, url: string | null, sessionId: string): void {
+  if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
+  act(async () => { applyState(await api.openLink(paneId, url, 'pane', { sessionId })) })
+}
+
+function showNewLinkSession(paneId: string, url: string | null): void {
+  if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
+  const source = state.panes.find(item => item.id === paneId)
+  if (!source || linkSessionDialog.open || httpAuth.open) return
+  pendingLinkSession = { paneId, url }
+  linkSessionName.value = source.label
+  $('new-link-session-error').hidden = true
+  linkSessionDialog.showModal()
+  linkSessionName.select()
+}
+
+$('new-link-session-form').addEventListener('submit', event => {
+  event.preventDefault()
+  const pending = pendingLinkSession
+  if (!pending) return
+  const name = linkSessionName.value.trim()
+  const error = $('new-link-session-error')
+  const submit = linkSessionDialog.querySelector<HTMLButtonElement>('button.primary')!
+  if (submit.disabled) return
+  submit.disabled = true
+  error.hidden = true
+  act(async () => {
+    try {
+      applyState(await api.openLink(pending.paneId, pending.url, 'pane', { newSession: name }))
+      linkSessionDialog.close()
+    } catch (cause) {
+      error.textContent = cause instanceof Error ? cause.message : 'Could not open the pane.'
+      error.hidden = false
+    } finally { submit.disabled = false }
+  })
+})
+
 function removePane(id: string): void {
   act(async () => {
     const pane = state.panes.find(item => item.id === id)
@@ -835,7 +921,7 @@ function openPaneJump(kind: 'go' | 'swap'): void {
     item.setAttribute('aria-label', `${pane.label}${parked ? ' · parked' : ''}`)
     item.dataset.choiceKey = letter
     item.classList.toggle('parked', parked)
-    item.style.setProperty('--role-colour', pane.colour)
+    item.style.setProperty('--role-colour', knownPanes.get(pane.id)!.session.colour)
     const cap = document.createElement('kbd')
     cap.textContent = letter
     const dot = document.createElement('span')
@@ -871,7 +957,7 @@ function openSplit(id: string, direction: Direction): void {
   const source = state.panes.find(pane => pane.id === id)!
   const options: ChoiceOption[] = []
   if (livePanes() < LIVE_PANE_LIMIT) {
-    options.push(['New pane · own session', () => openPane(undefined, { id, direction }), 'a'])
+    options.push(['New pane · choose session', () => openPane(undefined, { id, direction }), 'a'])
     options.push([`Copy of ${source.label} · shares session`, () => act(async () => {
       const current = state.panes.find(pane => pane.id === id)
       if (!current) throw new Error('This pane has been removed.')
@@ -938,8 +1024,9 @@ function renderPanes(): void {
     view.element.dataset.workspaceId = state.activeWorkspaceId
     const parked = !tiles.has(pane.id)
     view.label.textContent = pane.label
-    view.label.title = pane.label
-    view.element.style.setProperty('--role-colour', pane.colour)
+    const session = knownPanes.get(pane.id)!.session
+    view.label.title = `${pane.label} · Session: ${session.name}`
+    view.element.style.setProperty('--role-colour', session.colour)
     view.letterPick.hidden = !state.chrome.workspaceShortcuts || !state.chrome.pickByLetter
     view.element.style.setProperty('--viewport-width', pane.width === 'fill' ? '100%' : `${pane.width}px`)
     view.menuToggle.setAttribute('aria-label', `Pane menu for ${pane.label}`)
@@ -954,7 +1041,7 @@ function renderPanes(): void {
     chip.className = `pane-chip${parked ? ' is-hidden' : ''}`
     chip.dataset.paneChip = pane.id
     if (pane.id === state.tiling.current) chip.setAttribute('aria-current', 'true')
-    chip.style.setProperty('--role-colour', pane.colour)
+    chip.style.setProperty('--role-colour', session.colour)
     chip.title = `${pane.label}${parked ? ' · parked (click to restore)' : ''}${pane.context ? ` · ${pane.context}` : ''}`
     const marker = document.createElement('span')
     marker.className = parked ? 'parked-icon' : 'role-dot'
@@ -992,7 +1079,7 @@ function renderMiniMap(bounds: Box): void {
     element.style.top = `${tile.y / bounds.height * 100}%`
     element.style.width = `${tile.width / bounds.width * 100}%`
     element.style.height = `${tile.height / bounds.height * 100}%`
-    element.style.setProperty('--role-colour', state.panes.find(pane => pane.id === id)!.colour)
+    element.style.setProperty('--role-colour', knownPanes.get(id)!.session.colour)
     element.classList.toggle('current', id === state.tiling.current)
     return element
   }))
@@ -1207,7 +1294,7 @@ function renderPaneFilter(): void {
   const labels = new Map(workspacePanes.map(pane => [pane.id, pane.label]))
   for (const finding of scopedFindings) {
     if (!finding.paneId || labels.has(finding.paneId)) continue
-    const pane = knownPanes.get(finding.paneId)
+    const pane = knownPanes.get(finding.paneId)?.pane
     labels.set(finding.paneId, pane?.label ?? `${findingLabel(finding)} (removed)`)
   }
   select.replaceChildren(new Option('All panes', ''))
@@ -1281,7 +1368,7 @@ function renderQueue(): void {
     const dot = document.createElement('span')
     dot.className = 'role-dot'
     dot.setAttribute('aria-hidden', 'true')
-    dot.style.setProperty('--role-colour', (finding.paneId && knownPanes.get(finding.paneId)?.colour) || '#8493a8')
+    dot.style.setProperty('--role-colour', (finding.paneId && knownPanes.get(finding.paneId)?.session.colour) || '#8493a8')
     const title = document.createElement('h3')
     title.textContent = findingLabel(finding)
     title.title = findingLabel(finding)
@@ -1756,20 +1843,35 @@ $('pane-form').addEventListener('submit', event => {
   const label = $<HTMLInputElement>('pane-label').value.trim()
   const url = $<HTMLInputElement>('pane-url').value
   const context = $<HTMLTextAreaElement>('pane-context').value
-  const colour = $<HTMLSelectElement>('pane-colour').value as RoleColour
+  const session = paneSession.value || null
+  const sessionName = session ? undefined : paneSessionName.value.trim() || label || 'Unlabelled'
+  const dialog = $<HTMLDialogElement>('pane-dialog')
+  const submit = dialog.querySelector<HTMLButtonElement>('button.primary')!
+  if (submit.disabled) return
+  submit.disabled = true
+  const error = $('pane-error')
+  error.hidden = true
   act(async () => {
-    const startUrl = pageUrl(url)
     const previous = state.panes.find(item => item.id === id)
-    if (wasEditing && !previous) throw new Error('This pane has been removed.')
-    const pane: Pane = { id, session: id, width: 'fill', ...previous, label, startUrl, context, colour }
-    if (previous && previous.startUrl !== startUrl) delete pane.wakeUrl
-    const bounds = workspaceBounds()
-    const tiling = previous ? state.tiling : split
-      ? checkedSplit(state.tiling, bounds, id, split.id, split.direction)
-      : addTile(state.tiling, bounds, id)
-    applyState(await api.savePanes(previous ? state.panes.map(item => item.id === id ? pane : item) : [...state.panes, pane], state.revision, tiling))
-    $<HTMLDialogElement>('pane-dialog').close()
-    status('Pane saved. Links opened from this pane share its session; independently added panes stay isolated.')
+    let startUrl: string
+    try {
+      startUrl = pageUrl(url)
+      if (wasEditing && !previous) throw new Error('This pane has been removed.')
+      const pane = { id, width: 'fill' as const, ...previous, session, label, startUrl, context }
+      if (previous && previous.startUrl !== startUrl) delete pane.wakeUrl
+      const bounds = workspaceBounds()
+      const tiling = previous ? state.tiling : split
+        ? checkedSplit(state.tiling, bounds, id, split.id, split.direction)
+        : addTile(state.tiling, bounds, id)
+      applyState(await api.savePanes(previous ? state.panes.map(item => item.id === id ? pane : item) : [...state.panes, pane],
+        state.revision, tiling, sessionName))
+    } catch (cause) {
+      error.textContent = cause instanceof Error ? cause.message : 'Could not save the pane.'
+      error.hidden = false
+      return
+    } finally { submit.disabled = false }
+    dialog.close()
+    status('Pane saved.')
     if (previous && previous.startUrl !== startUrl) await navigatePane(id, startUrl)
   })
 })
@@ -1845,6 +1947,7 @@ void run(async () => {
     else if (event.kind === 'agents') { receivedAgentStatus = true; agents.receive(event.status) }
     else if (event.kind === 'httpAuth') showHttpAuth(event.challenge)
     else if (event.kind === 'httpAuthDismissed') { if (authId === event.id) finishHttpAuth(false, false) }
+    else if (event.kind === 'newLinkSession') showNewLinkSession(event.paneId, event.url)
     else if (!httpAuth.open && workspaceMode) workspaceCommand(event.key)
   })
   applyState(loaded.state)

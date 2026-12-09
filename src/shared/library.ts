@@ -6,7 +6,7 @@ export const LIVE_PANE_LIMIT = 16
 export const DEFAULT_WORKSPACE_ID = 'my-workspace'
 
 export function blankWorkspace(id: string, name = 'My workspace', folderId: string | null = null): Workspace {
-  return { id, name, folderId, panes: [], tiling: emptyTiling(), lastOpenedAt: null, links: [], info: '' }
+  return { id, name, folderId, panes: [], sessions: [], tiling: emptyTiling(), lastOpenedAt: null, links: [], info: '' }
 }
 
 export function folderPath(folders: WorkspaceFolder[], folderId: string | null): string {
@@ -89,6 +89,13 @@ export function replaceActiveLayout(state: AppState, panes: Pane[], tiling: Tili
   return { ...state, workspaces, panes, tiling }
 }
 
+export function sessionDataShared(state: AppState, workspaceId: string, sessionId: string): boolean {
+  // Electron lowercases the storage path even for legacy mixed-case partition IDs.
+  const key = sessionId.toLowerCase()
+  return state.workspaces.some(item => item.sessions.some(session =>
+    (item.id !== workspaceId || session.id !== sessionId) && session.id.toLowerCase() === key))
+}
+
 function requireWorkspace(state: Pick<AppState, 'workspaces'>, id: string): Workspace {
   const item = state.workspaces.find(workspace => workspace.id === id)
   if (!item) throw new Error('Workspace no longer exists.')
@@ -151,7 +158,7 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
       return result
     })
     const workspace: Workspace = {
-      id, name, folderId, panes, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links, info: source.info ?? ''
+      id, name, folderId, panes, sessions: source.sessions, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links, info: source.info ?? ''
     }
     return { workspace, panesById }
   }
@@ -268,6 +275,42 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
       if (!current.links.some(link => link.id === command.id)) throw new Error('Saved link no longer exists.')
       update(current.id, { links: current.links.filter(link => link.id !== command.id) })
       break
+    case 'setLinkSession': {
+      const owner = requireWorkspace(state, command.workspaceId)
+      if (!owner.links.some(link => link.id === command.id)) throw new Error('Saved link no longer exists.')
+      if (command.session && !owner.sessions.some(session => session.id === command.session))
+        throw new Error('Session no longer exists in this workspace.')
+      update(owner.id, { links: owner.links.map(link => {
+        if (link.id !== command.id) return link
+        const { session: _session, ...settings } = link
+        return command.session ? { ...settings, session: command.session } : settings
+      }) })
+      break
+    }
+    case 'editSession':
+    case 'removeSession': {
+      const owner = requireWorkspace(state, command.workspaceId)
+      const existing = owner.sessions.find(session => session.id === command.id)
+      if (!existing) throw new Error('Session no longer exists in this workspace.')
+      if (command.kind === 'editSession') {
+        update(owner.id, { sessions: owner.sessions.map(session =>
+          session === existing ? { ...session, name: command.name, colour: command.colour } : session) })
+      } else {
+        if (owner.panes.some(pane => pane.session === existing.id))
+          throw new Error('Remove all panes using this session before removing it.')
+        if (command.clearData === sessionDataShared(state, owner.id, existing.id))
+          throw new Error('Session sharing changed. Review the removal warning and try again.')
+        update(owner.id, {
+          sessions: owner.sessions.filter(session => session !== existing),
+          links: owner.links.map(link => {
+            if (link.session !== existing.id) return link
+            const { session: _session, ...settings } = link
+            return settings
+          })
+        })
+      }
+      break
+    }
   }
   return projectWorkspace({ ...state, workspaces, folders, findings, activeWorkspaceId }, liveWorkspaceIds)
 }

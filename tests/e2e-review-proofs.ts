@@ -41,8 +41,8 @@ export async function proveReview({ app, page, origin, data, guest, pointer, ann
   assert.deepEqual(await guest('window.fixturePermissions'), [1, 'denied', 'denied', 'denied'])
   console.log('PASS guests deny permission requests and permission queries in a secure context')
 
-  assert.deepEqual(await readLinkMenu(app, () => pointer('#new-pane', 'right')), ['Open in new pane', 'Open here', 'Open in system browser'])
-  console.log('PASS native guest link menu offers new pane, here and system browser')
+  assert.deepEqual(await readLinkMenu(app, () => pointer('#new-pane', 'right')), ['Open in new pane', 'Open in session', 'Open here', 'Open in system browser'])
+  console.log('PASS native guest link menu offers new pane, session, here and system browser')
 
   const toolbar = page.locator('.pane-toolbar')
   const back = toolbar.getByRole('button', { name: 'Back', exact: true })
