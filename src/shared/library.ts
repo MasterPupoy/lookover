@@ -6,7 +6,7 @@ export const LIVE_PANE_LIMIT = 16
 export const DEFAULT_WORKSPACE_ID = 'my-workspace'
 
 export function blankWorkspace(id: string, name = 'My workspace', folderId: string | null = null): Workspace {
-  return { id, name, folderId, panes: [], tiling: emptyTiling(), lastOpenedAt: null, links: [] }
+  return { id, name, folderId, panes: [], tiling: emptyTiling(), lastOpenedAt: null, links: [], info: '' }
 }
 
 export function folderPath(folders: WorkspaceFolder[], folderId: string | null): string {
@@ -151,7 +151,7 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
       return result
     })
     const workspace: Workspace = {
-      id, name, folderId, panes, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links
+      id, name, folderId, panes, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links, info: source.info ?? ''
     }
     return { workspace, panesById }
   }
@@ -197,6 +197,10 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
     case 'rename':
       requireWorkspace(state, command.id)
       update(command.id, { name: command.name })
+      break
+    case 'setInfo':
+      if (requireWorkspace(state, command.id).info === command.info) return state
+      update(command.id, { info: command.info })
       break
     case 'duplicate':
       workspaces = [...workspaces, copy(requireWorkspace(state, command.id), command.name).workspace]

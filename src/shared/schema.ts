@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { agentCursorSchema, findingAgentFields } from './agent-schema'
 import { nextRoleColour, pageUrl, redactSensitiveFinding, safeResumeUrl } from './logic'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
-import { roleColours, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
 import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
 
@@ -107,9 +107,10 @@ export function parseTiling(value: unknown, panes: { id: string }[]): Tiling {
 export const workspaceSizeSchema = z.number().int().min(0).max(65535)
 const linkSchema = z.object({ id: paneId, label: name, url })
 const folderSchema = z.object({ id: paneId, name, parentId: paneId.nullable() })
+const workspaceInfo = z.string().max(WORKSPACE_INFO_LIMIT).transform(info => info.trim() ? info : '')
 const savedWorkspaceSchema = z.object({
   id: paneId, name, folderId: paneId.nullable(), panes: panesSchema, tiling: tilingSchema,
-  lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema)
+  lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema), info: workspaceInfo.default('')
 }).refine(item => validTiling(item.tiling, item.panes), 'Invalid pane layout.')
 
 export const findingScopeSchema = z.discriminatedUnion('kind', [
@@ -124,6 +125,7 @@ export const workspaceCommandSchema: z.ZodType<WorkspaceCommand> = z.discriminat
   z.strictObject({ kind: z.literal('create'), name, folderId: paneId.nullable(), fromCurrent: z.boolean().optional(),
     includeUnsent: z.boolean().optional(), useCurrentUrls: z.boolean().optional() }),
   z.strictObject({ kind: z.literal('rename'), id: paneId, name }),
+  z.strictObject({ kind: z.literal('setInfo'), id: paneId, info: workspaceInfo }),
   z.strictObject({ kind: z.literal('duplicate'), id: paneId, name }),
   z.strictObject({ kind: z.literal('move'), id: paneId, folderId: paneId.nullable() }),
   z.strictObject({ kind: z.literal('folder'), name, parentId: paneId.nullable() }),

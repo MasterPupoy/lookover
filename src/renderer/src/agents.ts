@@ -655,8 +655,8 @@ export function createAgentUI(opts: {
   }
   function updateApprovalPermission(): void {
     $('agent-approval-detail').textContent = approvalPermission.value === 'read'
-      ? 'List and open findings, including saved screenshots.'
-      : 'Read findings and screenshots, and take, release, resolve or archive findings.'
+      ? 'Read workspace info and findings, including saved screenshots.'
+      : 'Read workspace info, findings and screenshots, and take, release, resolve or archive findings.'
   }
   function approve(): void {
     if (!activePrompt || isLoss(activePrompt) || activePrompt.kind !== 'connect') return

@@ -3,12 +3,13 @@ import { constants } from 'node:fs'
 import { open, rename, rm, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { agentLinkSchema, agentNameSchema, agentReplySchema } from '../src/shared/agent-schema'
+import { agentLinkSchema, agentNameSchema, agentReplySchema, agentScopeSchema } from '../src/shared/agent-schema'
 
 const usage = `Usage: bun run lookover <command>
   list [--status unsent|sent|taken|resolved|all] [--archive active|archived|all]
        [--pane ID] [--kind element|general|all] [--query TEXT] [--limit N] [--offset N]
   show ID [--png]                  Include screenshot as screenshot.{mimeType,data} (base64)
+  workspace-info [--workspace ID] [--limit N] [--offset N]
   take ID | release ID | archive ID
   resolve ID --reply TEXT [--link URL]
   activity [--cursor N] [--limit N]
@@ -19,17 +20,18 @@ multi-command workflow). LOOKOVER_AGENT_NAME defaults to Lookover CLI.`
 
 const tools = {
   list: 'list_findings', show: 'get_finding', take: 'take_finding', release: 'release_finding',
-  resolve: 'resolve_finding', archive: 'archive_finding', activity: 'get_activity'
+  resolve: 'resolve_finding', archive: 'archive_finding', activity: 'get_activity', 'workspace-info': 'get_workspace_info'
 } as const
 
 type Command = keyof typeof tools
 const options = {
   status: { type: 'string' }, archive: { type: 'string' }, pane: { type: 'string' }, kind: { type: 'string' },
   query: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' }, cursor: { type: 'string' },
-  reply: { type: 'string' }, link: { type: 'string' }, png: { type: 'boolean' }
+  reply: { type: 'string' }, link: { type: 'string' }, png: { type: 'boolean' }, workspace: { type: 'string' }
 } as const
 const allowed: Record<Command, readonly (keyof typeof options)[]> = {
   list: ['status', 'archive', 'pane', 'kind', 'query', 'limit', 'offset'], activity: ['cursor', 'limit'],
+  'workspace-info': ['workspace', 'limit', 'offset'],
   show: ['png'], resolve: ['reply', 'link'], take: [], release: [], archive: []
 }
 const choices: Record<string, readonly string[]> = {
@@ -43,7 +45,7 @@ function parseCommand(args: string[]) {
   if (!word || !Object.hasOwn(tools, word)) throw new Error('Choose a command (see --help).')
   const command = word as Command
   const { values, positionals } = parseArgs({ args: rest, options, allowPositionals: true })
-  const wantId = command !== 'list' && command !== 'activity'
+  const wantId = command !== 'list' && command !== 'activity' && command !== 'workspace-info'
   if (positionals.length !== Number(wantId) || (wantId && !positionals[0].trim())) {
     throw new Error(wantId ? `${command} requires exactly one finding ID.` : `${command} takes no positional arguments.`)
   }
@@ -65,6 +67,9 @@ function parseCommand(args: string[]) {
       const parsed = (key === 'link' ? agentLinkSchema : agentReplySchema).safeParse(trimmed)
       if (!parsed.success) throw new Error(`--${key}: ${parsed.error.issues[0].message}`)
       params[key] = parsed.data
+    } else if (key === 'workspace') {
+      if (!agentScopeSchema.shape.id.safeParse(trimmed).success) throw new Error('Use a workspace ID from lookover workspace-info.')
+      params.workspaceId = trimmed
     } else {
       if (key === 'pane' && trimmed.length > 80) throw new Error('--pane must be at most 80 characters.')
       if (key === 'query' && trimmed.length > 500) throw new Error('--query must be at most 500 characters.')

@@ -198,6 +198,17 @@ function openSavedLink(url: string, paneId = state.tiling.current ?? undefined):
   goTo(paneId)
   act(() => navigatePane(paneId, pageUrl(url)))
 }
+function openWorkspaceInfoLink(url: string): void {
+  if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
+  act(async () => {
+    const id = crypto.randomUUID()
+    const pane: Pane = {
+      id, session: id, label: new URL(url).hostname.slice(0, 120), startUrl: url, context: '', width: 'fill',
+      colour: nextRoleColour(state.panes.map(item => item.colour))
+    }
+    applyState(await api.savePanes([...state.panes, pane], state.revision, addTile(state.tiling, workspaceBounds(), id)))
+  })
+}
 const library = createLibrary({
   getState: () => state,
   change: changeLibrary,
@@ -207,7 +218,8 @@ const library = createLibrary({
     const view = state.tiling.current ? views.get(state.tiling.current) : undefined
     try { return view?.webview.getURL() } catch { return undefined }
   },
-  openLink: openSavedLink
+  openLink: openSavedLink,
+  openInfoLink: openWorkspaceInfoLink
 })
 function openAddPane(): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
@@ -408,6 +420,9 @@ function renderChrome(): void {
   const current = state.workspaces.find(item => item.id === state.activeWorkspaceId)!
   $('workspace-location').textContent = current.folderId ? `${folderPath(state.folders, current.folderId)} / ` : ''
   $('workspace-name').textContent = current.name
+  $('workspace-info-indicator').hidden = !current.info
+  if (current.info) $('workspace-switcher-button').setAttribute('aria-description', 'Has workspace info')
+  else $('workspace-switcher-button').removeAttribute('aria-description')
   $('workspace-switcher-button').title = `${$('workspace-location').textContent}${current.name}`
   if (document.body.classList.contains('zen') !== zen || topBarHidden || toolbarsHidden) closeMenus()
   if (!zen) zenFindingsOpen = false
@@ -1206,7 +1221,7 @@ function renderBulk(): void {
   $('selection-count').title = 'Selection includes findings hidden by filters.'
   const sendCount = selected.size || unsent
   const scopeLabel = $('filter-scope').title
-  const hint = `${selected.size ? 'Send selected findings, including selected archived findings.' : 'Send all unsent active findings, including those hidden by filters. Archived findings need explicit selection.'} Scope: ${scopeLabel}. Writes Markdown and screenshots locally; does not contact an agent.`
+  const hint = `${selected.size ? 'Send selected findings, including selected archived findings.' : 'Send all unsent active findings, including those hidden by filters. Archived findings need explicit selection.'} Scope: ${scopeLabel}. Includes workspace info for the findings sent. Writes Markdown and screenshots locally; does not contact an agent.`
   for (const [id, label] of [['copy-agent', 'Copy for agent'], ['copy-agent-collapsed', 'Copy for agent'], ['zen-copy', 'Copy for agent'], ['export', 'Export']]) {
     const control = $<HTMLButtonElement>(id)
     const name = `${label} (${sendCount})`

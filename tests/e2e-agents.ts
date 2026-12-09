@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
 import type { ElectronApplication, Page } from 'playwright'
 import type { AgentConfig, FindingEvent, FindingState } from '../src/shared/agent-types'
-import type { AppState } from '../src/shared/model'
+import type { AppState, WorkspaceInfo } from '../src/shared/model'
 
 interface Fixture {
   page(): Page
@@ -25,7 +25,9 @@ interface Fixture {
 type AgentFinding = { id: string; note: string; state: FindingState }
 type Activity = { events: (FindingEvent & { findingId: string })[]; cursor: number }
 type FindingResult = { finding: AgentFinding }
-const tools = ['archive_finding', 'get_activity', 'get_finding', 'list_findings', 'release_finding', 'resolve_finding', 'take_finding']
+type WorkspaceInfoResult = { workspaces: WorkspaceInfo[] }
+const readTools = ['get_activity', 'get_finding', 'get_workspace_info', 'list_findings']
+const tools = ['archive_finding', ...readTools, 'release_finding', 'resolve_finding', 'take_finding']
 const pngHeader = '89504e470d0a1a0a'
 
 // Use Node HTTP for boundary checks, so Host is the supplied header and there is no proxy or redirect.
@@ -86,6 +88,10 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     await loc('#general-dialog').waitFor({ state: 'hidden' })
     return findNote(text)
   }
+  const saveInfo = (info: string) => page().evaluate(async info => {
+    const { state } = await window.review.load()
+    await window.review.changeWorkspace({ kind: 'setInfo', id: state.activeWorkspaceId, info }, state.revision)
+  }, info)
   const capture = async (paneId: string, selector: string, text: string) => {
     const pane = loc(`.pane[data-pane-id="${paneId}"] webview`)
     const guest = await pane.evaluate(view => (view as Electron.WebviewTag).getWebContentsId())
@@ -114,6 +120,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   // Give the excluded workspace a captured PNG and an audit event to exercise both scope boundaries.
   await fixture.addPaneAt('Outside reviewer', `${base}/`)
   const outsideState = await state()
+  const outsideInfo = 'Out of scope: ~/code/example-catalog'
+  await saveInfo(outsideInfo)
   await fixture.waitRole((await fixture.guestIds())[0], 'anonymous')
   const outside = await capture(outsideState.panes[0].id, '#action', 'Outside workspace capture')
   await loc('#copy-agent').click()
@@ -135,6 +143,8 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
   await button('Create workspace').click()
   await loc('#workspace-name').filter({ hasText: 'Agent proof' }).waitFor()
   if (await library.isVisible()) await library.getByRole('button', { name: 'Close Library', exact: true }).click()
+  const insideInfo = 'In scope: ~/code/example-shop\nhttps://app.example.test/'
+  await saveInfo(insideInfo)
 
   const copied = await note('Copied before connecting any agent')
   assert.equal((await status()).connections.length, 0)
@@ -338,6 +348,12 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     console.log('PASS every copied bearer reaches first-connect approval via the real MCP endpoint')
     const cliListed = await cliResult<{ findings: AgentFinding[] }>(cliList)
     assert.deepEqual(cliListed.findings.map(item => [item.id, item.state.stage]), [[resolved.id, 'sent']])
+    const expectedInfo = { workspaces: [{ id: review.activeWorkspaceId, name: 'Agent proof', info: insideInfo }] }
+    assert.deepEqual(await cliResult<WorkspaceInfoResult>(cli(['workspace-info', '--workspace', review.activeWorkspaceId])), expectedInfo)
+    const outsideInfoCli = await cli(['workspace-info', '--workspace', outsideState.activeWorkspaceId])
+    assert.equal(outsideInfoCli[0], 1)
+    assert.equal(outsideInfoCli[1], '')
+    assert.match(outsideInfoCli[2], /not available in this agent scope/)
     const afterCLIList = await recent(resolved.id)
     assert.equal(afterCLIList.action, 'read')
     assert.deepEqual([afterCLIList.before.stage, afterCLIList.after.stage], ['unsent', 'sent'])
@@ -375,7 +391,15 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     const readonly = begin(readAccess, 'Proof read only')
     await approve('Proof read only', 'read', folderScope)
     await readonly.ready
-    assert.deepEqual((await readonly.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
+    const readonlyTools = (await readonly.client.listTools()).tools
+    assert.deepEqual(readonlyTools.map(item => item.name).sort(), readTools)
+    assert.equal(readonlyTools.find(item => item.name === 'get_workspace_info')?.annotations?.readOnlyHint, true)
+    const beforeInfoRead = await state()
+    assert.deepEqual((await tool<WorkspaceInfoResult>(readonly.client, 'get_workspace_info')).value, expectedInfo)
+    assert.deepEqual((await tool<WorkspaceInfoResult>(readonly.client, 'get_workspace_info', { limit: 1, offset: 1 })).value, { workspaces: [] })
+    await assert.rejects(tool(readonly.client, 'get_workspace_info', { workspaceId: outsideState.activeWorkspaceId }), /not available in this agent scope/)
+    await assert.rejects(tool(readonly.client, 'get_workspace_info', { workspaceId: review.activeWorkspaceId, info: outsideInfo }))
+    assert.deepEqual(await state(), beforeInfoRead)
     const { value: listed } = await tool<{ findings: AgentFinding[] }>(readonly.client, 'list_findings')
     assert.deepEqual(new Set(listed.findings.map(item => item.id)), new Set([copied.id, resolved.id, taken.id, archived.id, sensitive.id]))
     const beforeReadOnlyAction = await finding(taken.id)
@@ -398,6 +422,9 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     assert.equal(await rejectedSession(readAccess, manage.transport.sessionId!), 404, 'A different approval cannot use a live session')
     assert.deepEqual((await manage.client.listTools()).tools.map(item => item.name).sort(), tools)
     const call = <T>(name: string, args: Record<string, unknown> = {}) => tool<T>(manage.client, name, args).then(result => result.value)
+    assert.deepEqual(await call<WorkspaceInfoResult>('get_workspace_info', { workspaceId: review.activeWorkspaceId }), expectedInfo)
+    await assert.rejects(call('get_workspace_info', { workspaceId: outsideState.activeWorkspaceId }), /not available in this agent scope/)
+    console.log('PASS MCP and CLI Workspace info reads respect approval scope and cannot edit the note')
     for (const name of ['get_finding', 'take_finding', 'archive_finding'])
       await assert.rejects(call(name, { id: outside.id }))
     assert.deepEqual(await finding(outside.id), excluded)
@@ -580,7 +607,7 @@ export async function proveAgents(fixture: Fixture): Promise<void> {
     const live = await status()
     assert.equal(live.prompts.length, 0)
     assert.deepEqual(live.connections.map(({ connectedAt: _at, ...approval }) => approval), [priorApproval])
-    assert.deepEqual((await remembered.client.listTools()).tools.map(item => item.name).sort(), ['get_activity', 'get_finding', 'list_findings'])
+    assert.deepEqual((await remembered.client.listTools()).tools.map(item => item.name).sort(), readTools)
     await assert.rejects(tool(remembered.client, 'get_finding', { id: outside.id }))
     const { value: replay } = await tool<Activity>(remembered.client, 'get_activity', { cursor: priorState.agentSeen })
     assert.equal(replay.cursor, priorState.activityCursor)

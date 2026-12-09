@@ -10,7 +10,7 @@ import { findingActivity, findingState, recordFindingChanges } from '../shared/a
 import { agentCursorSchema, agentIdentitySchema, agentLinkSchema, agentNameSchema, agentReplySchema, agentScopeSchema } from '../shared/agent-schema'
 import type { AgentCommand, AgentConfig, AgentConnection, AgentIdentity, AgentLoss, AgentPrompt, AgentStatus, FindingChange } from '../shared/agent-types'
 import { agentFinding } from '../shared/agent-view'
-import { inScope } from '../shared/library'
+import { folderWorkspaces, inScope } from '../shared/library'
 import type { AppState, ElementFinding, Finding } from '../shared/model'
 
 const gateway = '127.0.0.1'
@@ -479,6 +479,20 @@ export class AgentServer {
     }, ({ cursor, limit }) => this.effects.serial(async () => {
       const state = this.requirePeer(peer)
       return result(findingActivity(inScope(state, peer.connection.scope), cursor, limit))
+    }))
+    mcp.registerTool('get_workspace_info', {
+      description: 'Read reviewer-written plain-text info in your approved workspace or folder. Pass workspaceId for one workspace, or page through the workspaces in scope.',
+      inputSchema: z.strictObject({ workspaceId: agentScopeSchema.shape.id.optional(), limit, offset: agentCursorSchema.default(0) }),
+      annotations: { readOnlyHint: true }
+    }, ({ workspaceId, limit, offset }) => this.effects.serial(async () => {
+      const state = this.requirePeer(peer)
+      const { scope } = peer.connection
+      let workspaces = scope.kind === 'folder' ? folderWorkspaces(state, scope.id) : state.workspaces.filter(item => item.id === scope.id)
+      if (workspaceId !== undefined) {
+        workspaces = workspaces.filter(item => item.id === workspaceId)
+        if (!workspaces.length) throw new Error('Workspace is not available in this agent scope.')
+      } else workspaces = workspaces.slice(offset, offset + limit)
+      return result({ workspaces: workspaces.map(({ id, name, info }) => ({ id, name, info: info ?? '' })) })
     }))
     if (peer.connection.permission === 'read') return
     const manage = (id: string, change: FindingChange, expected?: string) => this.effects.serial(async () => {

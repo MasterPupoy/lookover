@@ -16,9 +16,11 @@ export interface Pane {
 }
 export interface SavedLink { id: string; label: string; url: string }
 export interface WorkspaceFolder { id: string; name: string; parentId: string | null }
+export const WORKSPACE_INFO_LIMIT = 10_000
 export interface Workspace {
   id: string
   name: string
+  info?: string
   folderId: string | null
   panes: Pane[]
   tiling: Tiling
@@ -30,6 +32,7 @@ export type WorkspaceCommand =
   | { kind: 'open'; id: string; sleepIds?: string[] }
   | { kind: 'create'; name: string; folderId: string | null; fromCurrent?: boolean; includeUnsent?: boolean; useCurrentUrls?: boolean }
   | { kind: 'rename'; id: string; name: string }
+  | { kind: 'setInfo'; id: string; info: string }
   | { kind: 'duplicate'; id: string; name: string }
   | { kind: 'move'; id: string; folderId: string | null }
   | { kind: 'folder'; name: string; parentId: string | null }
@@ -52,6 +55,7 @@ export interface Selection {
 }
 export interface PaneSnapshot { id: string; label: string; context: string }
 export interface ExportPane extends PaneSnapshot { findingIds: string[] }
+export interface WorkspaceInfo { id: string; name: string; info: string }
 export interface FindingFilter {
   paneId?: string
   archive: 'active' | 'archived' | 'all'

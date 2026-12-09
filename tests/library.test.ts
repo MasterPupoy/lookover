@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { applyWorkspaceCommand, blankWorkspace, findingScopeLabel, folderPath, folderWorkspaces, inScope, LIVE_PANE_LIMIT, livePaneCount, projectWorkspace, replaceActiveLayout, storedState } from '../src/shared/library'
 import { defaultSensitivePaths, findingsToSend, initialState, prepareExport, renderMarkdown, safeResumeUrl } from '../src/shared/logic'
-import { roleColours, type GeneralFinding, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../src/shared/model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type GeneralFinding, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../src/shared/model'
 import { findingScopeSchema, stateSchema, workspaceCommandSchema } from '../src/shared/schema'
 import { preset, tileIds } from '../src/shared/tiling'
 
@@ -112,6 +112,7 @@ test('the global budget blocks additions and switches, and permits atomic open p
 test('duplicating a folder remaps its tree, link and pane IDs without waking or importing notes', () => {
   const a = workspace('a', 2, 'grandchild')
   a.links = [{ id: 'source-link', label: 'Review', url: start }]
+  a.info = 'Project directory: ~/code/example-shop\nhttps://app.example.test/'
   a.tiling.maximised = a.tiling.current
   const saved = appWith([a, workspace('b', 1, 'unrelated')], ['a'], [note(1, 'a')])
   const duplicate = applyWorkspaceCommand(saved, { kind: 'duplicateFolder', id: 'parent', name: 'Next release' }, effects({ 'a-0': current }))
@@ -120,6 +121,7 @@ test('duplicating a folder remaps its tree, link and pane IDs without waking or 
   expect(copies).toHaveLength(1)
   const [cloned] = copies
   expect(cloned.id).not.toBe(a.id)
+  expect(cloned.info).toBe(a.info)
   expect(cloned.lastOpenedAt).toBeNull()
   expect(folderPath(duplicate.folders, cloned.folderId)).toBe('Next release / Approvals / Review')
   expect(cloned.panes[0]).toMatchObject({ session: a.panes[0].session, startUrl: start, wakeUrl: current })
@@ -132,7 +134,7 @@ test('duplicating a folder remaps its tree, link and pane IDs without waking or 
   expect(duplicate.findings).toBe(saved.findings)
   expect(duplicate.liveWorkspaceIds).toEqual(['a'])
   const single = applyWorkspaceCommand(saved, { kind: 'duplicate', id: 'a', name: 'Single copy' }, effects())
-  expect(single.workspaces.at(-1)).toMatchObject({ folderId: 'grandchild', name: 'Single copy' })
+  expect(single.workspaces.at(-1)).toMatchObject({ folderId: 'grandchild', name: 'Single copy', info: a.info })
   expect(single.liveWorkspaceIds).toEqual(['a'])
 })
 
@@ -232,4 +234,26 @@ test('validates nested workspace graph references, uniqueness and folder ancestr
   expect(findingScopeSchema.safeParse({ kind: 'folder' }).success).toBe(false)
   expect(workspaceCommandSchema.safeParse({ kind: 'open', id: 'a', sleepIds: ['b', 'b'] }).success).toBe(false)
   expect(workspaceCommandSchema.safeParse({ kind: 'saveLink', label: 'Unsafe', url: 'file:///foo' }).success).toBe(false)
+})
+
+test('workspace info migrates empty, validates length and type, and round-trips as plain text', () => {
+  const { workspaces: _workspaces, folders: _folders, activeWorkspaceId: _active, ...flat } = initialState()
+  expect(stateSchema.parse(flat).workspaces[0].info).toBe('')
+  const state = appWith([workspace('a', 0), { ...workspace('b', 1), info: undefined }])
+  const disk = storedState(state)
+  expect(stateSchema.parse(JSON.parse(JSON.stringify(disk))).workspaces.map(item => item.info)).toEqual(['', ''])
+  const info = '  ~/code/example-shop\n<b>plain text</b>\n~~~~\nhttps://app.example.test/\n'
+  const command = { kind: 'setInfo', id: 'b', info } as const
+  const updated = applyWorkspaceCommand(state, workspaceCommandSchema.parse(command), effects())
+  expect(updated.workspaces[0]).toBe(state.workspaces[0])
+  expect(updated.activeWorkspaceId).toBe('a')
+  expect(stateSchema.parse(storedState(updated)).workspaces[1].info).toBe(info)
+  expect(workspaceCommandSchema.parse({ ...command, info: 'x'.repeat(WORKSPACE_INFO_LIMIT) })).toMatchObject({ kind: 'setInfo' })
+  expect(workspaceCommandSchema.parse({ ...command, info: ' \t\n' })).toMatchObject({ info: '' })
+  for (const invalid of [null, 10, {}, 'x'.repeat(WORKSPACE_INFO_LIMIT + 1)]) {
+    expect(workspaceCommandSchema.safeParse({ ...command, info: invalid }).success).toBe(false)
+    expect(stateSchema.safeParse({ ...disk, workspaces: [{ ...disk.workspaces[0], info: invalid }] }).success).toBe(false)
+  }
+  const markdown = renderMarkdown([], now, undefined, [], undefined, [{ id: 'b', name: 'Example shop', info }])
+  expect(markdown).toContain(`## Workspace info\n\n~~~~~text\nExample shop\n\n${info}\n~~~~~\n\n## Findings`)
 })

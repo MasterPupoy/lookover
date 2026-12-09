@@ -396,11 +396,13 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
     findings.push(redactSensitiveFinding({ ...finding, screenshot }))
   }
   const prepared = prepareExport(findings, state.workspaces.flatMap(item => item.panes))
+  const workspaceIds = new Set(selected.map(finding => finding.workspaceId))
+  const workspaceInfo = state.workspaces.flatMap(({ id, name, info }) => workspaceIds.has(id) && info ? [{ id, name, info }] : [])
   const scopeName = scope.kind === 'workspace' ? `Workspace: ${label}` : scope.kind === 'folder' ? `Folder: ${label}` : label
-  const source = { schemaVersion: 2, exportedAt, scope: scopeName, ...prepared }
+  const source = { schemaVersion: 2, exportedAt, scope: scopeName, workspaceInfo, ...prepared }
   await writeFile(join(folder, 'findings.json'), JSON.stringify(source, null, 2), { mode: 0o600 })
-  await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes, source.scope), { mode: 0o600 })
-  if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes, source.scope))
+  await writeFile(join(folder, 'findings.md'), renderMarkdown(source.findings, source.exportedAt, undefined, source.panes, source.scope, workspaceInfo), { mode: 0o600 })
+  if (copyForAgent) clipboard.writeText(renderMarkdown(source.findings, source.exportedAt, folder, source.panes, source.scope, workspaceInfo))
   return persist({ ...next, lastExport: folder })
 }
 

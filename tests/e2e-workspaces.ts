@@ -3,7 +3,7 @@ import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ElectronApplication, Page } from 'playwright'
-import type { Finding } from '../src/shared/model'
+import type { Finding, WorkspaceInfo } from '../src/shared/model'
 
 interface Fixture {
   page(): Page
@@ -33,6 +33,13 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   const folderRow = (name: string) => library().locator('.lo-ws-folder .lo-ws-tree-open').filter({ hasText: name })
   const shownNotes = () => page().locator('#queue .finding > p:first-of-type').allTextContents()
   const screenshot = (name: string) => page().screenshot({ path: join('/tmp/lookover-workspaces', `${name}.png`), mask: [page().locator('#export-path')], maskColor: '#141d29' })
+  const infoShot = (name: string) => page().screenshot({ path: join('/tmp/lookover-workspace-info', `${name}.png`), mask: [page().locator('#export-path')], maskColor: '#141d29' })
+  const infoView = () => page().locator('#workspace-info')
+  const infoEditor = () => page().locator('#workspace-info-editor')
+  const infoUrl = `${base}/workspace-info-preview`
+  const projectInfo = `Local directory: ~/code/example-shop\nRepo: https://app.example.test/example-shop\nReview: ${infoUrl}\n\nfile:///example/shop/checklist.txt\n/example/shop\n<b id="example-markup">literal text</b>`
+  const independentInfo = 'Independent workspace: ~/code/example-catalog'
+  const scratchInfo = 'Outside workspace: ~/code/example-scratch'
   const waitNotes = async (count: number) => {
     await page().waitForFunction(count => document.querySelectorAll('#queue .finding').length === count, count)
   }
@@ -62,6 +69,17 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
     await page().locator('#workspace-switcher-button').click()
     await switcher().waitFor()
   }
+  const editInfo = async (text: string, entry = switcher()) => {
+    await entry.getByRole('button', { name: 'Info…', exact: true }).click()
+    await infoView().getByRole('button', { name: 'Edit info', exact: true }).click()
+    await infoEditor().getByRole('textbox', { name: 'Workspace info', exact: true }).fill(text)
+  }
+  const saveInfo = async () => {
+    await infoEditor().getByRole('button', { name: 'Save', exact: true }).click()
+    await infoEditor().waitFor({ state: 'hidden' })
+  }
+  const dismissInfo = () => infoView().getByRole('button', { name: 'Done', exact: true }).click()
+  const closeSwitcher = () => switcher().getByRole('button', { name: 'Close Workspaces', exact: true }).click()
   const open = async (name: string, type = false, path?: string) => {
     await openSwitcher()
     if (type) {
@@ -122,6 +140,24 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   assert.deepEqual(await guestValue(originalGuest, 'window.workspaceKeys'), [' '])
   assert.equal(await switcher().isVisible(), false)
   await fixture.annotate(0, '#action', 'Review button needs clearer copy')
+  assert.equal(await page().locator('#workspace-info-indicator').isVisible(), false)
+  await openSwitcher()
+  await editInfo(projectInfo)
+  await infoEditor().getByText("Don't put passwords here. Info is included when you copy or export findings and is visible to approved agents for this workspace.").waitFor()
+  await infoShot('01-editor')
+  await saveInfo()
+  assert.equal(await infoView().locator('.lo-ws-info-text').textContent(), projectInfo)
+  assert.equal(await infoView().locator('#example-markup').count(), 0)
+  assert.deepEqual(await infoView().getByRole('link').allTextContents(), ['https://app.example.test/example-shop', infoUrl])
+  await infoShot('02-view-with-links')
+  await dismissInfo()
+  await switcher().getByRole('option', { name: /^My workspace/ }).click({ button: 'right' })
+  await editInfo('Unsaved example draft', manageMenu())
+  await infoEditor().getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await infoView().locator('.lo-ws-info-text').textContent(), projectInfo)
+  await dismissInfo()
+  await closeSwitcher()
+  await page().locator('#workspace-info-indicator').waitFor()
   await openLibrary()
   await button('+ Save current page as a link').click()
   await page().getByRole('textbox', { name: 'Link label', exact: true }).fill('Review page')
@@ -156,6 +192,11 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   await submitName('Independent review', /^Rename$/)
   await workspace('Independent review')
   await closeLibrary()
+  await manage('Independent review')
+  await editInfo(independentInfo, manageMenu())
+  await saveInfo()
+  await dismissInfo()
+  await closeLibrary()
   const independentId = (await state()).activeWorkspaceId
   const parked = page().locator(`.pane[data-pane-id="${sourcePane.id}"]`)
   assert(await parked.evaluate(element => element.classList.contains('minimized') && element.querySelector('webview')!.isConnected && getComputedStyle(element).display !== 'none'))
@@ -172,6 +213,8 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   await closeLibrary()
   await openSwitcher()
   await screenshot('01-switcher')
+  assert.equal(await switcher().getByRole('option', { name: /^My workspace/ }).locator('.lo-ws-info-hint').textContent(), 'ⓘ')
+  await infoShot('03-switcher-hint')
   await switcher().getByRole('option', { name: /^My workspace/ }).click()
   await workspace('My workspace')
   assert.equal(await waitGuest(sourcePane.id), originalGuest)
@@ -204,6 +247,7 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   assert.equal(copied.panes[0].session, sourcePane.session)
   assert.equal(copied.tiling.current, copied.panes[0].id)
   assert.equal(copied.links[0]?.label, 'Review page')
+  assert.equal(copied.info, projectInfo)
   assert(!(await state()).findings.some(item => item.workspaceId === copied.id))
   await closeLibrary()
   await open('Review copy')
@@ -235,6 +279,11 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   console.log('PASS saved workspace link opens in a chosen pane without replacing its guest')
 
   await createWorkspace('Scratch')
+  await openSwitcher()
+  await editInfo(scratchInfo)
+  await saveInfo()
+  await dismissInfo()
+  await closeSwitcher()
   await note('Not in this folder')
   await open('My workspace')
   await openLibrary()
@@ -251,6 +300,7 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   await waitNotes(2)
   assert.deepEqual(new Set(await shownNotes()), new Set(['Review button needs clearer copy', 'Independent button label']))
   await screenshot('06-scoped-findings')
+  assert.match((await page().locator('#copy-agent').getAttribute('title'))!, /Includes workspace info for the findings sent/)
   await page().locator('#copy-agent').click()
   await page().waitForFunction(() => document.getElementById('status')?.textContent?.startsWith('Copied for agent · Folder:'))
   const copiedBatch = (await state()).lastExport!
@@ -261,15 +311,40 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
     assert.match(output, /Independent button label/)
     assert.doesNotMatch(output, /Not in this folder/)
   }
+  const copiedOutput: { workspaceInfo: WorkspaceInfo[] } = JSON.parse(await readFile(join(copiedBatch, 'findings.json'), 'utf8'))
+  assert.deepEqual(copiedOutput.workspaceInfo, [
+    { id: sourceId, name: 'My workspace', info: projectInfo },
+    { id: independentId, name: 'Independent review', info: independentInfo }
+  ])
+  for (const output of [clipboard, await readFile(join(copiedBatch, 'findings.md'), 'utf8')]) {
+    assert(output.indexOf('## Workspace info') > 0 && output.indexOf('## Workspace info') < output.indexOf('## Panes'))
+    assert(output.includes(projectInfo) && output.includes(independentInfo))
+    assert(!output.includes(scratchInfo) && !output.includes('Review copy'))
+  }
   await page().locator('#select-shown').click()
   await page().locator('#export').click()
   await page().waitForFunction(() => document.getElementById('status')?.textContent?.startsWith('Batch exported · Folder:'))
   const batchPath = (await state()).lastExport!
-  const batch: { findings: Finding[]; scope: string } = JSON.parse(await readFile(join(batchPath, 'findings.json'), 'utf8'))
+  const batch: { findings: Finding[]; scope: string; workspaceInfo: WorkspaceInfo[] } = JSON.parse(await readFile(join(batchPath, 'findings.json'), 'utf8'))
   assert.equal(batch.scope, 'Folder: Quality checks')
   assert.deepEqual(new Set(batch.findings.map(item => item.workspaceId)), new Set([sourceId, independentId]))
+  assert.deepEqual(batch.workspaceInfo, copiedOutput.workspaceInfo)
   assert(!(await state()).findings.find(item => item.note === 'Not in this folder')!.exportedAt)
   console.log('PASS folder findings include nested workspaces and scope Copy for agent and Export without sending outsiders')
+
+  const independentCard = page().locator('#queue .finding').filter({ hasText: 'Independent button label' })
+  await independentCard.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page().waitForFunction(() => document.getElementById('status')?.textContent?.includes('Finding copied'))
+  assert(!(await fixture.app().evaluate(({ clipboard }) => clipboard.readText())).includes('## Workspace info'))
+  await independentCard.getByRole('checkbox').check()
+  await page().locator('#export').click()
+  await page().waitForFunction(previous => window.review.load().then(({ state }) => state.lastExport !== previous), batchPath)
+  const selectionPath = (await state()).lastExport!
+  const selectedBatch: { workspaceInfo: WorkspaceInfo[] } = JSON.parse(await readFile(join(selectionPath, 'findings.json'), 'utf8'))
+  assert.deepEqual(selectedBatch.workspaceInfo, [{ id: independentId, name: 'Independent review', info: independentInfo }])
+  const selectedMarkdown = await readFile(join(selectionPath, 'findings.md'), 'utf8')
+  assert(selectedMarkdown.includes(independentInfo) && !selectedMarkdown.includes(projectInfo) && !selectedMarkdown.includes(scratchInfo))
+  console.log('PASS batch hand-off includes only workspace info for findings sent; card copy stays unchanged')
 
   await openLibrary()
   await folderRow('Quality checks').click()
@@ -285,6 +360,8 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   const copiedWorkspaces = duplicated.workspaces.filter(item => item.folderId === folderCopy.id)
   assert.deepEqual(copiedWorkspaces.map(item => item.name).sort(), ['Independent review', 'My workspace', 'Review copy'])
   assert.equal(copiedWorkspaces.find(item => item.name === 'My workspace')!.panes[0].session, sourcePane.session)
+  assert.equal(copiedWorkspaces.find(item => item.name === 'My workspace')!.info, projectInfo)
+  assert.equal(copiedWorkspaces.find(item => item.name === 'Independent review')!.info, independentInfo)
   assert(!duplicated.findings.some(item => copiedWorkspaces.some(workspace => workspace.id === item.workspaceId)))
   const closeOverview = overview().getByRole('button', { name: /close/i })
   if (await overview().isVisible()) await closeOverview.click()
@@ -334,6 +411,11 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   assert.equal(await page().locator('webview').count(), 1)
   await waitRole(await waitGuest(copied.panes[0].id), 'admin')
   console.log('PASS workspace library, findings and shared partition survive relaunch; only the selected workspace starts live')
+  await openSwitcher()
+  await switcher().getByRole('button', { name: 'Info…', exact: true }).click()
+  assert.equal(await infoView().locator('.lo-ws-info-text').textContent(), projectInfo)
+  await dismissInfo()
+  await closeSwitcher()
 
   // Seed a busy workspace through the normal pane IPC; restoring only it gives us
   // a full live budget without repeatedly adding and laying out identical panes.
@@ -365,4 +447,19 @@ export async function proveWorkspaces(fixture: Fixture): Promise<void> {
   assert.deepEqual((await state()).liveWorkspaceIds, [dormant.id])
   await waitRole(await waitGuest(dormant.panes[0].id), 'admin')
   console.log('PASS live pane budget blocks additions and wakes an asleep workspace only after explicit sleep')
+
+  const shellUrl = page().url()
+  const beforeLink = await state()
+  const existingGuest = await waitGuest(beforeLink.panes[0].id)
+  await openSwitcher()
+  await switcher().getByRole('button', { name: 'Info…', exact: true }).click()
+  await infoView().getByRole('link', { name: infoUrl, exact: true }).click()
+  await infoView().waitFor({ state: 'hidden' })
+  await page().waitForFunction(() => window.review.load().then(({ state }) => state.panes.length === 2))
+  const openedLink = (await state()).panes[1]
+  assert.equal(openedLink.startUrl, infoUrl)
+  await waitPath(await waitGuest(openedLink.id), '/workspace-info-preview')
+  assert.equal(await waitGuest(beforeLink.panes[0].id), existingGuest)
+  assert.equal(page().url(), shellUrl)
+  console.log('PASS workspace info is plain text, survives relaunch and duplication, and its HTTP links open new panes')
 }

@@ -1,7 +1,7 @@
 import { findingStage } from '../../shared/agent-findings'
 import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope } from '../../shared/library'
-import { safeResumeUrl } from '../../shared/logic'
-import type { AppState, Finding, FindingScope, SavedLink, Workspace, WorkspaceCommand, WorkspaceFolder } from '../../shared/model'
+import { pageUrl, safeResumeUrl } from '../../shared/logic'
+import { WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type SavedLink, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
 import './library.css'
 
 type LibraryOptions = {
@@ -11,6 +11,7 @@ type LibraryOptions = {
   showFindings: (scope: FindingScope) => void
   currentUrl: () => string | undefined
   openLink: (url: string, paneId?: string) => void
+  openInfoLink: (url: string) => void
 }
 
 interface Surface {
@@ -21,10 +22,11 @@ interface Surface {
   refresh?: () => void
 }
 interface Counts { active: number; unsent: number }
-interface Result { key: string; name: string; path: string; detail: string; pick: () => void }
+interface Result { key: string; name: string; path: string; detail: string; workspace?: Workspace; pick: () => void }
 
 const sleepWarning = 'Pane setup, URLs, logins, links and notes stay. Unsaved form input and scroll position are lost when the panes close.'
-const duplicateWarning = 'Copies pane setup, layout and saved links, but no findings. Copied panes share the original browser sessions. The copy starts asleep.'
+const duplicateWarning = 'Copies pane setup, layout, saved links and workspace info, but no findings. Copied panes share the original browser sessions. The copy starts asleep.'
+const infoWarning = "Don't put passwords here. Info is included when you copy or export findings and is visible to approved agents for this workspace."
 const countText = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 const pluralPanes = (workspace: Workspace): string => countText(workspace.panes.length, 'pane')
 const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name)
@@ -46,6 +48,13 @@ function namedButton(text: string, name: string, action: () => void): HTMLButton
   node.setAttribute('aria-label', name)
   node.title = name
   return node
+}
+function appendInfoHint(parent: HTMLElement, info?: string): void {
+  if (!info) return
+  const hint = el('span', 'lo-ws-info-hint', 'ⓘ')
+  hint.setAttribute('aria-hidden', 'true')
+  hint.title = 'Has workspace info'
+  parent.append(' ', hint)
 }
 function field(label: string, control: HTMLElement): HTMLLabelElement {
   const node = el('label', 'lo-ws-field')
@@ -105,7 +114,7 @@ export function createLibrary(options: LibraryOptions): {
   isOpen(): boolean
   showBudget(): void
 } {
-  const { getState, change, beforeOpen, showFindings, currentUrl, openLink } = options
+  const { getState, change, beforeOpen, showFindings, currentUrl, openLink, openInfoLink } = options
   const surfaces: Surface[] = []
   const collapsed = new Set<string>()
   let busy = false
@@ -200,16 +209,12 @@ export function createLibrary(options: LibraryOptions): {
     showFindings(scope)
   }
 
-  function openWorkspace(surface: Surface, workspace: Workspace, link?: SavedLink): void {
+  function openWorkspace(surface: Surface, workspace: Workspace, afterOpen?: () => void): void {
     if (busy) return
     const state = getState()
     const finish = (): void => {
       dismissAll()
-      if (link) openLink(link.url)
-    }
-    if (link && workspace.panes.length === 0) {
-      showError(surface, 'Open the workspace and add a pane before opening this link.')
-      return
+      afterOpen?.()
     }
     if (state.activeWorkspaceId === workspace.id) { finish(); return }
     const live = liveWorkspaces(state)
@@ -283,7 +288,10 @@ export function createLibrary(options: LibraryOptions): {
     results.setAttribute('aria-label', 'Workspace search results')
     search.setAttribute('aria-controls', results.id)
     surface.body.append(search, results)
-    surface.footer.append(el('span', 'lo-ws-muted', '↑ ↓ Choose · Enter Open · Esc Close'), button('Open Library', openLibrary))
+    surface.footer.append(
+      el('span', 'lo-ws-muted', '↑ ↓ Choose · Enter Open · Esc Close'),
+      button('Info…', () => showInfo(getState().activeWorkspaceId)),
+      button('Open Library', openLibrary))
     let entries: Array<{ button: HTMLElement; result: Result }> = []
     let selected = 0
     function select(index: number, scroll = false): void {
@@ -310,6 +318,7 @@ export function createLibrary(options: LibraryOptions): {
         const { active } = counts(inScope(state, { kind: 'workspace', id: workspace.id }))
         return {
           key: workspace.id, name: workspace.name, path: folderPath(state.folders, workspace.folderId),
+          workspace,
           detail: [state.liveWorkspaceIds.includes(workspace.id) ? 'Running' : 'Asleep', pluralPanes(workspace), active ? countText(active, 'finding') : '', workspace.id === state.activeWorkspaceId ? 'Current' : ''].filter(Boolean).join(' · '),
           pick: () => openWorkspace(surface, workspace)
         }
@@ -330,10 +339,16 @@ export function createLibrary(options: LibraryOptions): {
           row.setAttribute('role', 'option')
           const summary = el('span', 'lo-ws-truncate')
           summary.append(el('strong', '', result.name))
+          appendInfoHint(summary, result.workspace?.info)
+          if (result.workspace?.info) row.setAttribute('aria-description', 'Has workspace info')
           if (result.path) summary.append(el('span', 'lo-ws-muted', ` · ${result.path}`))
           row.append(summary, el('small', 'lo-ws-muted', result.detail))
           row.addEventListener('pointerdown', event => { if (event.pointerType === 'mouse') event.preventDefault() })
           row.addEventListener('click', result.pick)
+          if (result.workspace) {
+            const { id } = result.workspace
+            row.addEventListener('contextmenu', event => { event.preventDefault(); manageWorkspace(id, row) })
+          }
           section.append(row)
           entries.push({ button: row, result })
         }
@@ -348,7 +363,10 @@ export function createLibrary(options: LibraryOptions): {
           detail: countText(folderWorkspaces(state, folder.id).length, 'workspace'), pick: () => overview(folder.id)
         })))
         group('Saved links', state.workspaces.flatMap(workspace => workspace.links.filter(link => match(link.label, link.url, workspace.name, folderPath(state.folders, workspace.folderId))).map(link => ({
-          key: `${workspace.id}:${link.id}`, name: link.label, path: workspace.name, detail: 'Saved link', pick: () => openWorkspace(surface, workspace, link)
+          key: `${workspace.id}:${link.id}`, name: link.label, path: workspace.name, detail: 'Saved link', pick: () => {
+            if (!workspace.panes.length) { showError(surface, 'Open the workspace and add a pane before opening this link.'); return }
+            openWorkspace(surface, workspace, () => openLink(link.url))
+          }
         }))))
       }
       if (!entries.length) results.append(el('p', 'lo-ws-muted', 'No matching workspaces, folders or links.'))
@@ -456,10 +474,12 @@ export function createLibrary(options: LibraryOptions): {
       if (current) open.setAttribute('aria-current', 'true')
       const running = state.liveWorkspaceIds.includes(workspace.id)
       open.setAttribute('aria-label', workspace.name)
-      open.setAttribute('aria-description', `${running ? 'Running' : 'Asleep'} · ${pluralPanes(workspace)}`)
+      open.setAttribute('aria-description', `${running ? 'Running' : 'Asleep'} · ${pluralPanes(workspace)}${workspace.info ? ' · Has workspace info' : ''}`)
       const status = el('small', 'lo-ws-row-detail', pluralPanes(workspace))
       if (running) status.prepend(el('span', 'lo-ws-live'))
-      open.append(el('span', 'lo-ws-truncate', workspace.name), status)
+      const name = el('span', 'lo-ws-truncate', workspace.name)
+      appendInfoHint(name, workspace.info)
+      open.append(name, status)
       const manage = namedButton('⋯', `Manage ${workspace.name}`, () => manageWorkspace(workspace.id, manage))
       manage.dataset.wsFocus = `manage:${workspace.id}`
       row.append(open, manage)
@@ -621,7 +641,9 @@ export function createLibrary(options: LibraryOptions): {
         const info = counts(inScope(state, { kind: 'workspace', id: workspace.id }))
         const row = el('li', 'lo-ws-overview-row')
         const title = el('div', 'lo-ws-overview-name')
-        title.append(el('strong', '', workspace.name))
+        const name = el('strong', '', workspace.name)
+        appendInfoHint(name, workspace.info)
+        title.append(name)
         if (workspace.folderId !== id) title.append(el('small', 'lo-ws-muted', folderPath(state.folders, workspace.folderId)))
         const open = button('Open', () => openWorkspace(surface, workspace))
         open.dataset.wsFocus = `overview:${workspace.id}`
@@ -642,7 +664,7 @@ export function createLibrary(options: LibraryOptions): {
     surface.body.append(summary, list)
     surface.footer.append(
       button('Duplicate folder', () => namePrompt('workspace-duplicate-folder', 'Duplicate folder', 'Folder name', `${initial.name} copy`, 'Duplicate folder', name => ({ kind: 'duplicateFolder', id, name }),
-        'Copies this folder, its subfolders, workspaces, pane layouts and saved links, but no findings. Copied panes share the original browser sessions. The copies start asleep.')),
+        'Copies this folder, its subfolders, workspaces, pane layouts, saved links and workspace info, but no findings. Copied panes share the original browser sessions. The copies start asleep.')),
       subfolder, button('New workspace', () => createWorkspace(id)), findings
     )
     surface.refresh = fill
@@ -682,7 +704,7 @@ export function createLibrary(options: LibraryOptions): {
     copyLine.append(copy, el('span', '', 'Create from current panes'))
     const details = el('fieldset', 'lo-ws-box lo-ws-form')
     details.hidden = true
-    details.append(el('legend', '', 'Copy options'), el('p', '', `Copies ${countText(state.panes.length, 'pane')} and their settings, layout and saved links. Copied panes share the original browser sessions.`))
+    details.append(el('legend', '', 'Copy options'), el('p', '', `Copies ${countText(state.panes.length, 'pane')} and their settings, layout, saved links and workspace info. Copied panes share the original browser sessions.`))
     function option(label: string, enabled: boolean): HTMLInputElement {
       const input = el('input')
       input.type = 'checkbox'
@@ -708,6 +730,65 @@ export function createLibrary(options: LibraryOptions): {
     show(surface, name)
   }
 
+  function showInfo(id: string): void {
+    const workspace = getState().workspaces.find(item => item.id === id)
+    if (busy || !workspace) return
+    const surface = makeSurface('workspace-info', `Workspace info · ${workspace.name}`, 'lo-ws-info')
+    const edit = button('Edit info', () => editInfo(id), 'primary')
+    const view = el('div', 'lo-ws-box lo-ws-info-text')
+    surface.body.append(view)
+    surface.footer.append(button('Done', () => dismiss(surface)), edit)
+    surface.refresh = () => {
+      const info = getState().workspaces.find(item => item.id === id)?.info ?? ''
+      view.replaceChildren()
+      view.classList.toggle('lo-ws-muted', !info)
+      if (!info) { view.textContent = 'No info yet. Add a project directory, repo, environments or useful links.'; return }
+      let cursor = 0
+      for (const match of info.matchAll(/(?<![\w:/])https?:\/\/[^\s<>"'`]+/gi)) {
+        const start = match.index!
+        let text = match[0].replace(/[.,;!?]+$/, '')
+        if (info[start - 1] === '(' && text.endsWith(')')) text = text.slice(0, -1)
+        let url: string
+        try { url = pageUrl(text) } catch { continue }
+        const link = el('a', '', text)
+        link.href = url
+        link.title = 'Open in a new pane'
+        link.setAttribute('aria-description', link.title)
+        link.addEventListener('auxclick', event => event.preventDefault())
+        link.addEventListener('click', event => {
+          event.preventDefault()
+          const owner = getState().workspaces.find(item => item.id === id)
+          if (owner) openWorkspace(surface, owner, () => openInfoLink(url))
+        })
+        view.append(info.slice(cursor, start), link)
+        cursor = start + text.length
+      }
+      view.append(info.slice(cursor))
+    }
+    surface.refresh()
+    show(surface, edit)
+  }
+
+  function editInfo(id: string): void {
+    const workspace = getState().workspaces.find(item => item.id === id)
+    if (busy || !workspace) return
+    const surface = makeSurface('workspace-info-editor', `Edit info · ${workspace.name}`, 'lo-ws-info')
+    const form = el('form', 'lo-ws-form')
+    const input = el('textarea')
+    input.rows = 9
+    input.maxLength = WORKSPACE_INFO_LIMIT
+    input.value = workspace.info ?? ''
+    const hint = el('p', 'lo-ws-muted', infoWarning)
+    hint.id = 'workspace-info-warning'
+    input.setAttribute('aria-describedby', hint.id)
+    form.append(field('Workspace info', input), hint)
+    surface.body.append(form)
+    accept(surface, form, 'Save', () => {
+      void submit(surface, { kind: 'setInfo', id, info: input.value }, () => dismiss(surface, false))
+    })
+    show(surface, input)
+  }
+
   function manageWorkspace(id: string, anchor: HTMLElement): void {
     if (busy) return
     const state = getState()
@@ -729,6 +810,7 @@ export function createLibrary(options: LibraryOptions): {
     if (sleep.disabled) sleep.title = current ? 'Switch to another workspace before putting this one to sleep' : 'This workspace is already asleep'
     actions.append(
       open,
+      button('Info…', next(() => showInfo(id))),
       button('Rename', next(() => namePrompt('workspace-rename', 'Rename workspace', 'Workspace name', workspace.name, 'Rename', name => ({ kind: 'rename', id, name })))),
       button('Duplicate', next(() => namePrompt('workspace-duplicate', 'Duplicate workspace', 'Workspace name', `${workspace.name} copy`, 'Duplicate', name => ({ kind: 'duplicate', id, name }), duplicateWarning))),
       button('Move to folder', next(() => moveWorkspace(workspace))),
@@ -773,7 +855,7 @@ export function createLibrary(options: LibraryOptions): {
     const surface = makeSurface('workspace-delete', `Delete “${workspace.name}”?`)
     const form = el('form', 'lo-ws-form')
     const removed = el('div', 'lo-ws-box')
-    removed.append(el('p', 'lo-ws-caption', 'Removed'), el('p', '', `Its pane setup (${pluralPanes(workspace)}) and ${countText(workspace.links.length, 'saved link')}.`))
+    removed.append(el('p', 'lo-ws-caption', 'Removed'), el('p', '', `Its pane setup (${pluralPanes(workspace)}), ${countText(workspace.links.length, 'saved link')}${workspace.info ? ' and workspace info' : ''}.`))
     if (state.liveWorkspaceIds.includes(id) && workspace.panes.length) removed.append(el('p', 'lo-ws-muted', 'Running panes close. Unsaved form input and scroll position are lost.'))
     const choices = el('fieldset', 'lo-ws-choices')
     const findingCount = inScope(state, { kind: 'workspace', id }).length

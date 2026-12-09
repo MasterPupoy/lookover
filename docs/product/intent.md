@@ -159,6 +159,12 @@ Folders and workspaces are generic: there are no scenario steps, pass/fail resul
 
 Status: implemented. See [local use](../local-use.md#workspaces-and-folders) and the [capability checklist](../capabilities.md#workspaces-and-folders) for operation and automated proof.
 
+Operator request (2026-12-09):
+
+> feature: workspace level desc/info, we could write directory of the projects and or available links etc
+
+Each workspace has a reviewer-editable plain-text Info note, not a folder note. Workspace and folder duplicates carry it over. HTTP(S) links open in a new pane; local paths are inert. Batch hand-offs include info only for workspaces represented by the findings being sent. Approved agents can read workspace info in scope, never edit it.
+
 ## Seventh slice: agent access
 
 Operator decisions, verbatim (2026-12-04):

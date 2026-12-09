@@ -1,5 +1,5 @@
 import { findingStage } from './agent-findings'
-import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection } from './model'
+import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type WorkspaceInfo } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
 import { defaultWorkspaceChord } from './workspace'
 
@@ -157,10 +157,16 @@ export function matchesFinding(finding: Finding, filter: FindingFilter): boolean
   return content.some(value => value?.toLowerCase().includes(query))
 }
 
-export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string): string {
+export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string, workspaceInfo: WorkspaceInfo[] = []): string {
+  const infoSection = workspaceInfo.length ? `## Workspace info\n\n${workspaceInfo.map(({ name, info }) => {
+    let fenceLength = 3
+    for (const [run] of info.matchAll(/~{3,}/g)) fenceLength = Math.max(fenceLength, run.length + 1)
+    const fence = '~'.repeat(fenceLength)
+    return `${fence}text\n${name.replace(/[\r\n]/g, ' ')}\n\n${info}\n${fence}\n\n`
+  }).join('')}` : ''
   const paneSection = panes.length ? `## Panes\n\n\`\`\`json\n${JSON.stringify(panes, null, 2).replace(/`/g, '\\u0060')}\n\`\`\`\n\n` : ''
   const scope = scopeLabel ? `Scope: ${scopeLabel.replace(/[\r\n]/g, ' ')}\n\n` : ''
-  return `# Review findings\n\nPrepared: ${preparedAt}\n\n${scope}${paneSection}## Findings\n\n` + findings.map((finding, index) => {
+  return `# Review findings\n\nPrepared: ${preparedAt}\n\n${scope}${infoSection}${paneSection}## Findings\n\n` + findings.map((finding, index) => {
     if (finding.kind === 'element') {
       finding = redactSensitiveFinding(finding)
       if (screenshotDirectory && !finding.screenshot.startsWith('skipped:'))
