@@ -225,6 +225,11 @@ export function createLibrary(options: LibraryOptions): {
     void submit(surface, { kind: 'open', id: workspace.id }, finish)
   }
 
+  function openBookmark(surface: Surface, workspace: Workspace, link: SavedLink): void {
+    if (!workspace.panes.length) { showError(surface, 'Open the workspace and add a pane before opening this link.'); return }
+    openWorkspace(surface, workspace, () => openLink(link.url))
+  }
+
   function budget(target?: Workspace, afterOpen?: () => void): void {
     const state = getState()
     const live = liveWorkspaces(state)
@@ -363,10 +368,7 @@ export function createLibrary(options: LibraryOptions): {
           detail: countText(folderWorkspaces(state, folder.id).length, 'workspace'), pick: () => overview(folder.id)
         })))
         group('Saved links', state.workspaces.flatMap(workspace => workspace.links.filter(link => match(link.label, link.url, workspace.name, folderPath(state.folders, workspace.folderId))).map(link => ({
-          key: `${workspace.id}:${link.id}`, name: link.label, path: workspace.name, detail: 'Saved link', pick: () => {
-            if (!workspace.panes.length) { showError(surface, 'Open the workspace and add a pane before opening this link.'); return }
-            openWorkspace(surface, workspace, () => openLink(link.url))
-          }
+          key: `${workspace.id}:${link.id}`, name: link.label, path: workspace.name, detail: 'Saved link', pick: () => openBookmark(surface, workspace, link)
         }))))
       }
       if (!entries.length) results.append(el('p', 'lo-ws-muted', 'No matching workspaces, folders or links.'))
@@ -549,7 +551,7 @@ export function createLibrary(options: LibraryOptions): {
           const item = el('li')
           item.append(workspaceRow(workspace, state))
           if (workspace.id === state.activeWorkspaceId) item.append(savedLinks(surface, workspace, links, !query))
-          else if (query) for (const link of links) item.append(button(link.label, () => openWorkspace(surface, workspace, link), 'lo-ws-link'))
+          else if (query) for (const link of links) item.append(button(link.label, () => openBookmark(surface, workspace, link), 'lo-ws-link'))
           list.append(item)
         }
         if (inline && inline.parentId === parentId) {
