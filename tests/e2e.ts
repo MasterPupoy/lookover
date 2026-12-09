@@ -1,4 +1,4 @@
-import { _electron, type ElectronApplication, type Page } from 'playwright'
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -151,6 +151,14 @@ async function layoutMenu(action: string): Promise<void> {
 
 const stateNow = () => page.evaluate(async () => (await window.review.load()).state)
 const onScreen = () => page.locator('.pane:not(.minimized)')
+
+async function assertParkedChip(chip: Locator, label: string): Promise<void> {
+  await chip.waitFor()
+  assert(await chip.locator('.parked-icon[aria-hidden="true"]').isVisible())
+  assert.equal(await chip.innerText(), label)
+  assert((await chip.getAttribute('title'))?.startsWith(`${label} · parked (click to restore)`))
+  assert.equal(await chip.evaluate(element => getComputedStyle(element).borderStyle), 'dashed')
+}
 
 async function tilingScreenshot(name: string): Promise<void> {
   await page.screenshot({ path: join('/tmp/lookover-tiling', `${name}.png`), mask: [page.locator('#export-path')], maskColor: '#141d29' })
@@ -1019,11 +1027,16 @@ async function proveExistingFixture(): Promise<void> {
   assert.equal(viewerBox.width, 390)
   assert(viewerBox.x > (await bounds(1)).x + 5, 'The 390px guest has gutters in its wider tile')
   await tilingScreenshot('01-page-mode')
+  const viewerChip = page.locator('#pane-chips').getByRole('button', { name: 'Focus Viewer 2', exact: true })
+  const tiledChipWidth = (await viewerChip.boundingBox())!.width
   await layoutMenu('Columns')
-  await page.getByRole('button', { name: 'Restore Viewer 2', exact: true }).waitFor()
+  const parkedChip = page.locator('#pane-chips').getByRole('button', { name: 'Restore Viewer 2', exact: true })
+  await assertParkedChip(parkedChip, 'Viewer 2')
+  const parkedChipWidth = (await parkedChip.boundingBox())!.width
+  assert(parkedChipWidth <= tiledChipWidth + 2, `Parked chip (${parkedChipWidth}px) should fit within 2px of the tiled chip (${tiledChipWidth}px)`)
   assert.equal(await onScreen().count(), 3)
   await layoutMenu('Grid')
-  await page.getByRole('button', { name: 'Focus Viewer 2', exact: true }).waitFor()
+  await viewerChip.waitFor()
   assert.equal(await onScreen().count(), 4)
   await layoutMenu('Focus')
   await page.locator('#restore-layout').waitFor()
@@ -1112,7 +1125,9 @@ async function proveExistingFixture(): Promise<void> {
   assert.deepEqual((await stateNow()).tiling, custom.tiling)
   assert.deepEqual((await stateNow()).chrome, custom.chrome)
   assert.equal(await onScreen().count(), 1)
-  assert(await page.locator('#focus-strip').isVisible())
+  const zenChip = page.locator('#focus-strip').getByRole('button', { name: 'Restore Viewer 2', exact: true })
+  await assertParkedChip(zenChip, 'Viewer 2')
+  console.log('PASS parked chips show a compact icon instead of text in the app bar and zen')
   const zenRestore = page.locator('#zen-findings').getByRole('button', { name: 'Restore tiled layout', exact: true })
   await zenRestore.waitFor()
   assert.equal(await page.locator('#workspace #restore-layout').count(), 0)

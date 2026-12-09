@@ -955,14 +955,14 @@ function renderPanes(): void {
     chip.dataset.paneChip = pane.id
     if (pane.id === state.tiling.current) chip.setAttribute('aria-current', 'true')
     chip.style.setProperty('--role-colour', pane.colour)
-    chip.title = `${pane.label}${parked ? ' · parked' : ''}${pane.context ? ` · ${pane.context}` : ''}`
-    const dot = document.createElement('span')
-    dot.className = 'role-dot'
-    dot.setAttribute('aria-hidden', 'true')
+    chip.title = `${pane.label}${parked ? ' · parked (click to restore)' : ''}${pane.context ? ` · ${pane.context}` : ''}`
+    const marker = document.createElement('span')
+    marker.className = parked ? 'parked-icon' : 'role-dot'
+    marker.setAttribute('aria-hidden', 'true')
     const chipLabel = document.createElement('span')
     chipLabel.className = 'chip-label'
-    chipLabel.textContent = `${pane.label}${parked ? ' · parked' : ''}`
-    chip.append(dot, chipLabel)
+    chipLabel.textContent = pane.label
+    chip.append(marker, chipLabel)
     if (++index < 10) {
       const key = document.createElement('kbd')
       key.textContent = String(index)

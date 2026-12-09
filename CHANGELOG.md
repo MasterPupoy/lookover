@@ -4,6 +4,10 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- Parked pane chips use a small icon instead of the parked text, including in zen. Hover for the explanation or click to restore.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

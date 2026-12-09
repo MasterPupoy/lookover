@@ -26,7 +26,7 @@ body.mac .app-header { padding-left: 80px; }
 .pane-chip { display: inline-flex; align-items: center; gap: 5px; border-color: var(--role-colour); background: #1b2c40; max-width: 150px; flex: none; }
 .pane-chip .chip-label { overflow: hidden; text-overflow: ellipsis; }
 .pane-chip.is-hidden { border-style: dashed; background: transparent; color: #b2c0d4; }
-.pane-chip.is-hidden .role-dot { background: transparent; border: 1px solid var(--role-colour); }
+.pane-chip .parked-icon { width: 8px; height: 8px; flex: none; border: 1px solid var(--role-colour); border-bottom-width: 2px; border-radius: 2px; }
 #add-pane { background: transparent; border-color: transparent; flex: none; }
 #chrome-controls { display: flex; flex: none; align-items: center; gap: 6px; }
 #chrome-controls button[aria-pressed=true] { background: #1b2c40; border-color: #5689eb; }
