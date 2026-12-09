@@ -1,7 +1,9 @@
 import { findingStage } from '../../shared/agent-findings'
 import { LIVE_PANE_LIMIT, folderPath, folderWorkspaces, inScope, sessionDataShared } from '../../shared/library'
 import { pageUrl, safeResumeUrl } from '../../shared/logic'
-import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type RoleColour, type SavedLink, type Session, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type FindingScope, type RoleColour, type SavedLink, type Session, type TagCondition, type Workspace, type WorkspaceCommand, type WorkspaceFolder } from '../../shared/model'
+import { conditionExists, matchesTags, tagNames } from '../../shared/tags'
+import type { TagUI } from './tags'
 import './library.css'
 
 type LibraryOptions = {
@@ -12,6 +14,7 @@ type LibraryOptions = {
   currentUrl: () => string | undefined
   openLink: (link: SavedLink, paneId?: string) => void
   openInfoLink: (url: string) => void
+  tags: TagUI
 }
 
 interface Surface {
@@ -25,9 +28,9 @@ interface Counts { active: number; unsent: number }
 interface Result { key: string; name: string; path: string; detail: string; workspace?: Workspace; pick: () => void }
 
 const sleepWarning = 'Pane setup, URLs, logins, links and notes stay. Unsaved form input and scroll position are lost when the panes close.'
-const duplicateWarning = 'Copies pane setup, layout, saved links and workspace info, but no findings. Copied panes share the original browser sessions. The copy starts asleep.'
+const duplicateWarning = 'Copies pane setup, layout, saved links, workspace info and tags, but no findings. Copied panes share the original browser sessions. The copy starts asleep.'
 const infoWarning = "Don't put passwords here. Info is included when you copy or export findings and is visible to approved agents for this workspace."
-const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
+export const colourNames = ['Blue', 'Orange', 'Purple', 'Green', 'Pink', 'Yellow']
 const countText = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 const pluralPanes = (workspace: Workspace): string => countText(workspace.panes.length, 'pane')
 const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name)
@@ -115,10 +118,12 @@ export function createLibrary(options: LibraryOptions): {
   isOpen(): boolean
   showBudget(): void
 } {
-  const { getState, change, beforeOpen, showFindings, currentUrl, openLink, openInfoLink } = options
+  const { getState, change, beforeOpen, showFindings, currentUrl, openLink, openInfoLink, tags } = options
   const surfaces: Surface[] = []
   const collapsed = new Set<string>()
   let busy = false
+  // View state: the Library tag filter lasts until restart, like the rail filters.
+  let tagFilter: TagCondition[] = []
   let dragId: string | undefined
   const top = (): Surface | undefined => surfaces[surfaces.length - 1]
 
@@ -407,16 +412,25 @@ export function createLibrary(options: LibraryOptions): {
     beforeOpen()
     const surface = makeSurface('workspace-library', 'Library', 'lo-ws-drawer')
     const toolbar = el('div', 'lo-ws-toolbar')
+    const filterTags = button('Filter by tag', () => tags.openFilter(filterTags, 'Filter workspaces by tag', () => tagFilter, next => { tagFilter = next; fill() }))
+    filterTags.setAttribute('aria-haspopup', 'dialog')
+    const manageTags = button('Tags…', () => tags.openManager())
+    manageTags.setAttribute('aria-label', 'Manage tags')
+    manageTags.setAttribute('aria-haspopup', 'dialog')
     toolbar.append(button('New workspace', () => createWorkspace(null)), button('New folder', () => newFolder(null)))
     surface.dialog.querySelector('h2')?.after(toolbar)
     const search = searchInput('workspace-library-search', 'Search the Library', 'Find a workspace, folder or link')
     const tree = el('div', 'lo-ws-tree')
+    const tagRow = el('div', 'lo-ws-toolbar tag-filter-row')
+    const activeTags = el('div', 'tag-filter-chips')
+    activeTags.setAttribute('aria-label', 'Active workspace tag filters')
+    tagRow.append(filterTags, manageTags)
     const scopes = el('div', 'lo-ws-toolbar lo-ws-scopes')
     const all = button('All workspaces', () => useScope({ kind: 'all' }))
     const unfiled = button('Unfiled notes', () => useScope({ kind: 'unfiled' }))
     scopes.append(all, unfiled)
     const budgetLine = el('span', 'lo-ws-budget')
-    surface.body.append(search, scopes, tree)
+    surface.body.append(search, tagRow, activeTags, scopes, tree)
     surface.footer.append(budgetLine)
     const state = getState()
     let folderId = state.workspaces.find(workspace => workspace.id === state.activeWorkspaceId)?.folderId
@@ -481,12 +495,13 @@ export function createLibrary(options: LibraryOptions): {
       if (current) open.setAttribute('aria-current', 'true')
       const running = state.liveWorkspaceIds.includes(workspace.id)
       open.setAttribute('aria-label', workspace.name)
-      open.setAttribute('aria-description', `${running ? 'Running' : 'Asleep'} · ${pluralPanes(workspace)}${workspace.info ? ' · Has workspace info' : ''}`)
+      const tagText = tagNames(state.tagRegistry, workspace.tags).join(', ')
+      open.setAttribute('aria-description', `${running ? 'Running' : 'Asleep'} · ${pluralPanes(workspace)}${workspace.info ? ' · Has workspace info' : ''}${tagText ? ` · Tags: ${tagText}` : ''}`)
       const status = el('small', 'lo-ws-row-detail', pluralPanes(workspace))
       if (running) status.prepend(el('span', 'lo-ws-live'))
       const name = el('span', 'lo-ws-truncate', workspace.name)
       appendInfoHint(name, workspace.info)
-      open.append(name, status)
+      open.append(name, tags.chips(workspace.tags, 1), status)
       const manage = namedButton('⋯', `Manage ${workspace.name}`, () => manageWorkspace(workspace.id, manage))
       manage.dataset.wsFocus = `manage:${workspace.id}`
       row.append(open, manage)
@@ -520,23 +535,28 @@ export function createLibrary(options: LibraryOptions): {
       const scroll = tree.scrollTop
       const query = search.value.trim()
       const match = matching(query)
+      tagFilter = tagFilter.filter(condition => conditionExists(state.tagRegistry, condition))
+      filterTags.textContent = tagFilter.length ? `Filter by tag (${tagFilter.length})` : 'Filter by tag'
+      activeTags.replaceChildren(...tags.conditionChips(tagFilter, next => { tagFilter = next; fill() }))
+      activeTags.hidden = !tagFilter.length
+      const filtering = Boolean(query) || tagFilter.length > 0
       function branch(parentId: string | null): HTMLUListElement {
         const list = el('ul', 'lo-ws-branch')
         for (const folder of state.folders.filter(folder => folder.parentId === parentId).sort(byName)) {
-          const expanded = Boolean(query) || !collapsed.has(folder.id)
+          const expanded = filtering || !collapsed.has(folder.id)
           const children = expanded ? branch(folder.id) : undefined
-          if (query && !children?.children.length && !match(folderPath(state.folders, folder.id))) continue
+          if (filtering && !children?.children.length && (tagFilter.length || !match(folderPath(state.folders, folder.id)))) continue
           const item = el('li')
           const row = el('div', 'lo-ws-tree-row lo-ws-folder')
           const toggle = namedButton(expanded ? '▾' : '▸', `${expanded ? 'Collapse' : 'Expand'} ${folder.name}`, () => {
-            if (query) return
+            if (filtering) return
             if (expanded) collapsed.add(folder.id)
             else collapsed.delete(folder.id)
             fill()
           })
           toggle.dataset.wsFocus = `toggle:${folder.id}`
           toggle.setAttribute('aria-expanded', String(expanded))
-          toggle.disabled = Boolean(query)
+          toggle.disabled = filtering
           const name = button('', () => overview(folder.id, () => newFolder(folder.id)), 'lo-ws-tree-open')
           name.dataset.wsFocus = `folder:${folder.id}`
           const total = folderWorkspaces(state, folder.id).length
@@ -552,7 +572,7 @@ export function createLibrary(options: LibraryOptions): {
         for (const workspace of state.workspaces.filter(workspace => workspace.folderId === parentId).sort(byName)) {
           const path = folderPath(state.folders, workspace.folderId)
           const links = workspace.links.filter(link => match(link.label, link.url, workspace.name, path))
-          if (!match(workspace.name, path) && !links.length) continue
+          if ((!match(workspace.name, path) && !links.length) || !matchesTags(state.tagRegistry, workspace.tags, tagFilter)) continue
           const item = el('li')
           item.append(workspaceRow(workspace, state))
           if (workspace.id === state.activeWorkspaceId) item.append(savedLinks(surface, workspace, links, !query))
@@ -568,7 +588,7 @@ export function createLibrary(options: LibraryOptions): {
       }
       const root = branch(null)
       tree.replaceChildren(root)
-      if (!root.children.length) tree.append(el('p', 'lo-ws-muted', query ? 'No matching workspaces, folders or links.' : 'No workspaces yet. Create one to get started.'))
+      if (!root.children.length) tree.append(el('p', 'lo-ws-muted', filtering ? 'No matching workspaces, folders or links.' : 'No workspaces yet. Create one to get started.'))
       tree.scrollTop = scroll
       if (focusKey) {
         const next = Array.from(tree.querySelectorAll<HTMLElement>('[data-ws-focus]')).find(node => node.dataset.wsFocus === focusKey) ?? search
@@ -693,7 +713,7 @@ export function createLibrary(options: LibraryOptions): {
     surface.body.append(summary, list)
     surface.footer.append(
       button('Duplicate folder', () => namePrompt('workspace-duplicate-folder', 'Duplicate folder', 'Folder name', `${initial.name} copy`, 'Duplicate folder', name => ({ kind: 'duplicateFolder', id, name }),
-        'Copies this folder, its subfolders, workspaces, pane layouts, saved links and workspace info, but no findings. Copied panes share the original browser sessions. The copies start asleep.')),
+        'Copies this folder, its subfolders, workspaces, pane layouts, saved links, workspace info and tags, but no findings. Copied panes share the original browser sessions. The copies start asleep.')),
       subfolder, button('New workspace', () => createWorkspace(id)), findings
     )
     surface.refresh = fill
@@ -733,7 +753,7 @@ export function createLibrary(options: LibraryOptions): {
     copyLine.append(copy, el('span', '', 'Create from current panes'))
     const details = el('fieldset', 'lo-ws-box lo-ws-form')
     details.hidden = true
-    details.append(el('legend', '', 'Copy options'), el('p', '', `Copies ${countText(state.panes.length, 'pane')} and their settings, layout, saved links and workspace info. Copied panes share the original browser sessions.`))
+    details.append(el('legend', '', 'Copy options'), el('p', '', `Copies ${countText(state.panes.length, 'pane')} and their settings, layout, saved links, workspace info and tags. Copied panes share the original browser sessions.`))
     function option(label: string, enabled: boolean): HTMLInputElement {
       const input = el('input')
       input.type = 'checkbox'
@@ -908,7 +928,7 @@ export function createLibrary(options: LibraryOptions): {
     const rect = anchor.getBoundingClientRect()
     const left = Math.max(6, rect.right + 4 + 230 <= innerWidth - 6 ? rect.right + 4 : innerWidth - 236)
     surface.dialog.style.left = `${left}px`
-    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - 322))}px`
+    surface.dialog.style.top = `${Math.max(6, Math.min(rect.top, innerHeight - 352))}px`
     const actions = el('div', 'lo-ws-actions')
     const next = (action: () => void): (() => void) => () => { dismiss(surface, false); action() }
     const running = state.liveWorkspaceIds.includes(id)
@@ -922,6 +942,7 @@ export function createLibrary(options: LibraryOptions): {
       button('Info…', next(() => showInfo(id))),
       button('Sessions…', next(() => showSessions(id))),
       button('Rename', next(() => namePrompt('workspace-rename', 'Rename workspace', 'Workspace name', workspace.name, 'Rename', name => ({ kind: 'rename', id, name })))),
+      button('Tags…', next(() => tags.openPicker({ kind: 'workspace', id }, anchor, workspace.name))),
       button('Duplicate', next(() => namePrompt('workspace-duplicate', 'Duplicate workspace', 'Workspace name', `${workspace.name} copy`, 'Duplicate', name => ({ kind: 'duplicate', id, name }), duplicateWarning))),
       button('Move to folder', next(() => moveWorkspace(workspace))),
       sleep,

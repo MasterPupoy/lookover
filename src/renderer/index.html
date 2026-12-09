@@ -65,6 +65,12 @@
           <select id="filter-pane" aria-label="Pane / role"><option value="">All panes</option></select>
           <select id="filter-kind" aria-label="Kind"><option value="all">All kinds</option><option value="element">Element</option><option value="general">General note</option></select>
         </div>
+        <div class="tag-filter-row">
+          <button id="filter-tags" type="button" aria-haspopup="dialog">Filter by tag</button>
+          <select id="filter-sort" aria-label="Sort findings"><option value="">Newest first</option></select>
+          <button id="manage-tags" type="button" aria-haspopup="dialog" aria-label="Manage tags">Tags…</button>
+        </div>
+        <div id="tag-filter-chips" class="tag-filter-chips" aria-label="Active tag filters" hidden></div>
       </div>
       <div class="selection-actions"><span id="selection-count" class="hint"></span><button id="select-shown">Select shown</button><button id="clear-selection">Clear</button><button id="archive-selection" disabled>Archive</button><button id="archive-all-sent" disabled>Archive sent</button></div>
       <div id="agent-activity-summary" class="agent-row" hidden>

@@ -12,6 +12,7 @@ import type { AgentCommand, AgentConfig, AgentConnection, AgentIdentity, AgentLo
 import { agentFinding } from '../shared/agent-view'
 import { folderWorkspaces, inScope } from '../shared/library'
 import type { AppState, ElementFinding, Finding } from '../shared/model'
+import { tagNames } from '../shared/tags'
 
 const gateway = '127.0.0.1'
 const mcpPath = '/mcp'
@@ -452,7 +453,7 @@ export class AgentServer {
         const record = agentFinding(state, item)
         if (args.paneId !== undefined && (!('paneId' in record) || record.paneId !== args.paneId)) return false
         return !query || [record.note, 'role' in record ? record.role : undefined,
-          'url' in record ? record.url : undefined, 'selector' in record ? record.selector : undefined]
+          'url' in record ? record.url : undefined, 'selector' in record ? record.selector : undefined, ...(record.tags ?? [])]
           .some(value => value?.toLowerCase().includes(query))
       }).slice(args.offset, args.offset + args.limit)
       const ids = new Set(available.map(item => item.id))
@@ -481,7 +482,7 @@ export class AgentServer {
       return result(findingActivity(inScope(state, peer.connection.scope), cursor, limit))
     }))
     mcp.registerTool('get_workspace_info', {
-      description: 'Read reviewer-written plain-text info in your approved workspace or folder. Pass workspaceId for one workspace, or page through the workspaces in scope.',
+      description: 'Read reviewer-written plain-text info and tag names in your approved workspace or folder. Pass workspaceId for one workspace, or page through the workspaces in scope.',
       inputSchema: z.strictObject({ workspaceId: agentScopeSchema.shape.id.optional(), limit, offset: agentCursorSchema.default(0) }),
       annotations: { readOnlyHint: true }
     }, ({ workspaceId, limit, offset }) => this.effects.serial(async () => {
@@ -492,7 +493,10 @@ export class AgentServer {
         workspaces = workspaces.filter(item => item.id === workspaceId)
         if (!workspaces.length) throw new Error('Workspace is not available in this agent scope.')
       } else workspaces = workspaces.slice(offset, offset + limit)
-      return result({ workspaces: workspaces.map(({ id, name, info }) => ({ id, name, info: info ?? '' })) })
+      return result({ workspaces: workspaces.map(({ id, name, info, tags }) => {
+        const names = tagNames(state.tagRegistry, tags)
+        return { id, name, info: info ?? '', ...(names.length ? { tags: names } : {}) }
+      }) })
     }))
     if (peer.connection.permission === 'read') return
     const manage = (id: string, change: FindingChange, expected?: string) => this.effects.serial(async () => {

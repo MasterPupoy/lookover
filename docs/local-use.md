@@ -36,7 +36,7 @@ Each pane has editable **Context** in its **Edit** dialog, shown as truncated to
 
 Existing panes, layout and findings move into **My workspace** on upgrade. The migration leaves pane IDs and Chromium partitions unchanged. Click the workspace name in the app bar to search by name, folder or saved link, then choose an item. In opt-in Workspace mode, Space opens the same switcher. In page mode, Space still goes to the page.
 
-Choose **Open Library** to create or organise workspaces and nested folders. A workspace's **⋯** menu opens, renames, duplicates, moves, sleeps or deletes it, and opens its **Info…** and **Sessions…** dialogs. Drag a workspace onto a folder to move it, or use **Move to folder**. Add a nested folder from the parent folder's menu and name it inline. Click a folder name for its overview, including workspaces in subfolders and their pane, active finding and unsent finding counts. **Duplicate folder** copies the full subtree.
+Choose **Open Library** to create or organise workspaces and nested folders. A workspace's **⋯** menu opens, renames, duplicates, moves, sleeps or deletes it, and opens its **Info…**, **Sessions…** and [**Tags…**](#tags) dialogs. Drag a workspace onto a folder to move it, or use **Move to folder**. Add a nested folder from the parent folder's menu and name it inline. Click a folder name for its overview, including workspaces in subfolders and their pane, active finding and unsent finding counts. **Duplicate folder** copies the full subtree.
 
 **Info…** in the workspace-name menu opens the current workspace's note. Right-click a workspace in the switcher or use its Library menu to open another workspace's note. Use **Edit info** for project directories, repositories, environments and links (up to 10,000 characters). **ⓘ** marks a workspace with info. Notes are plain text: HTTP(S) links open in a new pane with its own session, and file URLs and local paths stay inert. Keep passwords and other secrets out of workspace info; it is included in batch hand-offs and visible to approved agents in scope.
 
@@ -59,6 +59,24 @@ Click the workspace name and choose **Sessions…**, or use a workspace's **⋯*
 Close all panes that use a session in that workspace before choosing **Remove…**. The confirmation says whether Lookover will clear its cookies, site storage and caches (including HTTP auth), or leave the data alone because the same partition is still used by another workspace. Saved links to the removed session keep their addresses and return to **No session**.
 
 On upgrade, existing pane partitions and sign-ins stay intact. The first pane in each existing partition supplies its new session's name and colour.
+
+## Tags
+
+Tags label findings, panes and workspaces. A tag is plain, such as `flaky`, or belongs to a namespace, such as `severity:high` or `env:staging`. There is one set of tags for the whole app, shared by every workspace.
+
+**Apply tags.** Click **Tags…** on a finding card, choose **Tags…** in a pane's **⋯** menu, or open a workspace's **⋯** menu in the Library and choose **Tags…**. Tick or untick tags in the picker, or type to search. If no tag matches what you typed, click **Create “…”** or press Enter to create it and apply it. Typing `namespace:value` with a new namespace creates that namespace too; it starts out non-exclusive. Names are trimmed, each part can be up to 40 characters, and a name may contain one colon at most. Names are unique regardless of case, so typing `Severity:HIGH` reuses `severity:high`.
+
+**Define tags.** Click **Tags…** next to **Filter by tag** in the findings rail or in the Library. The Tags manager lists namespaces and their values in definition order, with how often each is used. Use **New tag…** and **New namespace…** to define tags ahead of time. Use **Edit…** to rename a tag or namespace, give it a colour, or make a namespace exclusive. A tag without its own colour uses its namespace's colour.
+
+**Exclusive namespaces.** Each item can have only one value in an exclusive namespace, like GitLab scoped labels. Applying `severity:low` to a finding that has `severity:high` replaces it. Lookover refuses to make a namespace exclusive while any item has two or more of its values, and says how many items need fixing first. The rule is enforced in the app's shared logic, not only in the picker.
+
+**Rename and delete.** Renaming updates every finding, pane and workspace that uses the tag, because items store the tag, not its name. Lookover refuses to rename a tag to a name that already exists; it does not merge tags. **Delete…** asks for confirmation and gives the number of findings, panes and workspaces that will lose the tag. Deleting a namespace deletes all its values. Tag changes are not added to a finding's history, just as note edits are not.
+
+**Where tags appear.** Finding cards show their tags. A pane's toolbar shows up to two tags, then `+N`, and its **⋯** menu shows them all; narrow panes and zen hide the toolbar tags. Library rows show the first tag, then `+N`. New panes and pane copies start untagged. Duplicating a workspace copies its workspace and pane tags.
+
+**Filter and sort.** **Filter by tag** in the findings rail shows findings that have every tag you tick. A namespace's **any** option, such as `severity: any`, matches any of its values. Remove a condition with its chip under the filters. **Sort by** a namespace orders findings by that namespace's values in the order they are defined, with findings that have none of its values last. The Library has the same **Filter by tag**. Tag filters and sorting reset when Lookover restarts.
+
+**Hand-offs and agents.** Card **Copy**, **Copy for agent** and **Export** include tag names: a `Tags:` line and a `tags` field per finding, pane tags in the **Panes** section, and workspace tags in the workspace info block. Approved agents can read the same tag names and search them with `list_findings`, but cannot add, remove, rename or delete tags, even with **Read and manage**.
 
 ## Pane layout and chrome
 
@@ -113,10 +131,10 @@ An agent reading a finding counts as **Sent**; it never changes the reviewer not
 
 | Tool | Arguments | Permission |
 | --- | --- | --- |
-| `list_findings` | Optional `status` (`unsent`, `sent`, `taken`, `resolved`, `all`), `archive` (`active`, `archived`, `all`), `paneId`, `kind` (`element`, `general`, `all`), `query`, `limit`, `offset`. Defaults: all stages, active archive view, limit 50. | Read |
-| `get_finding` | `id`; returns finding details and available PNG as MCP image content, never a filesystem path. | Read |
+| `list_findings` | Optional `status` (`unsent`, `sent`, `taken`, `resolved`, `all`), `archive` (`active`, `archived`, `all`), `paneId`, `kind` (`element`, `general`, `all`), `query` (matches note, role, URL, selector and tag names), `limit`, `offset`. Defaults: all stages, active archive view, limit 50. | Read |
+| `get_finding` | `id`; returns finding details, including tag names in `tags` and, for findings on non-sensitive pages, the pane's tag names in `paneTags`, and available PNG as MCP image content, never a filesystem path. | Read |
 | `get_activity` | Optional `cursor` and `limit`; returns `{events, cursor}` in sequence order. Start at `0`; pass back the returned cursor to read later events. | Read |
-| `get_workspace_info` | Optional `workspaceId`, `limit`, `offset`. Returns `{workspaces: [{id, name, info}]}` for the approved workspace or folder, including nested workspaces with no findings. A requested ID must be in scope; workspace info cannot be changed through MCP. | Read |
+| `get_workspace_info` | Optional `workspaceId`, `limit`, `offset`. Returns `{workspaces: [{id, name, info, tags?}]}` for the approved workspace or folder, including nested workspaces with no findings. `tags` lists tag names and is omitted when there are none. A requested ID must be in scope; workspace info and tags cannot be changed through MCP. | Read |
 | `take_finding` | `id` of a Sent finding. | Manage |
 | `release_finding` | `id` of a finding this agent holds. | Manage |
 | `resolve_finding` | `id`, `reply`, optional `link`. | Manage |

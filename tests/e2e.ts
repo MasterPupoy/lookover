@@ -14,6 +14,7 @@ import { proveWorkspaces } from './e2e-workspaces'
 import { proveAgents } from './e2e-agents'
 import { proveSessions } from './e2e-sessions'
 import { proveLocate, relocateFixture, type RelocateVariant } from './e2e-relocate'
+import { proveTags } from './e2e-tags'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const authUser = 'reviewer'
@@ -1603,7 +1604,22 @@ async function proveGuestLoadFailure(): Promise<void> {
   console.log('PASS guest load failure names its pane; aborted loads and IPC logs stay quiet')
 }
 
+async function runTagProof(): Promise<void> {
+  if (application) { await application.close(); application = undefined }
+  const data = join(userData, 'tags')
+  await launch(data)
+  await proveTags({
+    page: () => page, app: () => application!, base, addPaneAt, guestIds, waitRole, annotate,
+    relaunch: async () => {
+      await application!.close(); application = undefined
+      await launch(data)
+    }
+  })
+  await application!.close(); application = undefined
+}
+
 async function proveReviewFixtures(): Promise<void> {
+  if (process.argv.includes('--tags')) return runTagProof()
   const onlySessions = process.argv.includes('--sessions')
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
@@ -1647,6 +1663,7 @@ async function proveReviewFixtures(): Promise<void> {
       launch: () => launch(data)
     })
   }
+  if (!onlySessions && !onlyWorkspaces && !onlyAgents && !onlyHttpAuth && !onlyLoadFailure) await runTagProof()
 }
 
 try {

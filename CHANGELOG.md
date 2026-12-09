@@ -9,6 +9,9 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 - Named browser sessions per workspace. Add panes to a session, open a page or pane copy in another session, and set a session for a saved link. Rename, recolour or remove unused sessions from **Sessions…**.
 - Finding exports, **Copy for agent**, and approved agent reads include session names without exposing browser data or partition keys.
 - **Locate** on element findings scrolls to and outlines an exact or likely match in the original pane. It asks before opening a different URL and leaves the saved finding and screenshot unchanged.
+- **Tags** for findings, panes and workspaces. Tags are plain (`flaky`) or namespaced (`severity:high`), with optional colours, and are defined once in the **Tags…** manager or created while tagging. Apply them from a finding's **Tags…**, a pane's menu or a workspace's Library menu. In an exclusive namespace, applying a value replaces the item's previous value. Renaming or deleting a tag updates every item that uses it, after a confirmation that gives the counts.
+- **Filter by tag** and **Sort by** namespace in the findings rail, and **Filter by tag** in the Library.
+- Card **Copy**, **Copy for agent**, **Export** and agent reads include tag names. Agents can read tags but cannot change them, even with **Read and manage**.
 
 ### Changed
 

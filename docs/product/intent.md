@@ -215,6 +215,25 @@ The isolated guest tries the saved selector before scoring alternatives. A uniqu
 
 Locate scrolls and uses the Pick outline on exact and likely matches. The reviewer must click to navigate. Matching does not save or modify findings, screenshots, layout or history. Restoring a parked pane is the separate, saved layout action. Agents do not get Locate because it reads the live page.
 
+## Tags
+
+Raw (2026-12-09):
+
+> Generic tags with namespaces. One tagging system for findings/notes, panes and workspaces (and later list items). Tags are either plain (`flaky`) or namespaced (`severity:high`, `env:staging`). A namespace can be marked exclusive (one value per item, like GitLab scoped labels): applying `severity:low` replaces `severity:high`. Define namespaces and tags once (with optional colour), apply by mouse from cards, pane menus and the Library; create on the fly while tagging. Filter and sort by tag in the findings rail and Library; include tags in Copy for agent, Export and agent reads (agents read tags; decide conservatively whether Read and manage agents may add or remove tags and say what you chose). Exclusivity is enforced in the shared domain logic, not only the UI. Renaming or deleting a tag or namespace updates every item that uses it, with confirmation.
+
+Decisions:
+
+- **One registry, IDs on items.** `state.json` holds one app-wide registry of namespaces (`{id, name, exclusive, colour?}`) and tags (`{id, namespaceId | null, name, colour?}`). Findings, panes and workspaces store tag IDs in an optional `tags` array, omitted when empty. A rename therefore changes nothing on items; a delete removes the ID from every item. Registry order is the order of chips, picker groups and namespace sorting. `src/shared/tags.ts` holds the rules, main applies every change through `review:tags`, and the stored-state schema rejects unknown IDs, duplicates and two values in an exclusive namespace.
+- **Names.** Each part is trimmed and 1–40 characters long, and a name has one colon at most. Uniqueness ignores case: tag names within their namespace, namespace names across the app. Typing a known name in another case reuses the existing tag. Typing an unknown `namespace:value` creates a non-exclusive namespace; making it exclusive is a deliberate choice in the manager.
+- **Exclusive conflicts are refused, not resolved.** Making a namespace exclusive while items hold two or more of its values would force Lookover to choose which value to drop, so it refuses and gives the count. Renaming into an existing name is refused rather than merged for the same reason. Delete confirmations carry the use count they showed, and a changed count is refused, so the reviewer never confirms stale numbers.
+- **Colour.** A tag uses its own palette colour, otherwise its namespace's colour, otherwise a neutral chip. The palette is the session colour palette.
+- **Agents read tags and cannot change them.** The request asked for a conservative choice for Read and manage agents. Tags are reviewer organisation, and an agent re-tagging findings would change what the reviewer filters and hands off without a history entry. Agents therefore get tag names in finding reads (`tags`, `paneTags`), in `get_workspace_info` and in `list_findings` queries, and no tool to change them, whatever their permission. Reversing this would mean adding audited tag tools under Manage.
+- **No finding history for tags.** Tag changes do not append finding history events, matching reviewer note edits (`saveReviewerNote` adds no event). History stays the record of hand-off state and agent actions.
+- **What carries tags.** Workspace duplicates copy workspace and pane tags, as they copy other setup. New panes and pane copies (**Open copy in session**, splits and link-opened copies) start untagged, because tags describe the reviewed pane rather than its copies. Archived findings can still be tagged.
+- **View state.** The rail and Library tag filters (AND, with an "any value" option per namespace) and the rail namespace sort reset at restart, like the other findings filters. Hand-offs carry tag names, never IDs. There are no default keyboard shortcuts; everything works by mouse.
+
+See [Local use](../local-use.md#tags).
+
 ## Backlog (not scheduled)
 
 Raw (2026-12-04):

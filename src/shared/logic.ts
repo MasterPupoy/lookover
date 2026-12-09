@@ -1,6 +1,7 @@
 import { findingStage } from './agent-findings'
-import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type Workspace, type WorkspaceInfo } from './model'
+import { roleColours, type AppState, type ElementFinding, type ExportPane, type Finding, type FindingFilter, type Pane, type PaneSnapshot, type RoleColour, type Selection, type TagRegistry, type Workspace, type WorkspaceInfo } from './model'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID } from './library'
+import { emptyTagRegistry, tagNames } from './tags'
 import { defaultWorkspaceChord } from './workspace'
 
 export const defaultSensitivePaths = [
@@ -106,7 +107,8 @@ export function redactSensitiveFinding(finding: ElementFinding): ElementFinding 
     ...(finding.takenBy ? { takenBy: finding.takenBy } : {}),
     ...(finding.resolution ? { resolution: finding.resolution } : {}),
     ...(finding.history ? { history: finding.history } : {}),
-    ...(finding.archivedAt ? { archivedAt: finding.archivedAt } : {})
+    ...(finding.archivedAt ? { archivedAt: finding.archivedAt } : {}),
+    ...(finding.tags ? { tags: finding.tags } : {})
   }
 }
 
@@ -120,23 +122,26 @@ export function snapshotPane(workspace: Workspace, pane: Pane): PaneSnapshot {
     sessionName: workspace.sessions.find(session => session.id === pane.session)?.name }
 }
 
-export function prepareExport(findings: Finding[], workspaces: Workspace[]): { findings: Finding[]; panes: ExportPane[] } {
+/** Prepares findings for hand-off. Finding and pane `tags` hold tag names (such as `severity:high`), not registry IDs. */
+export function prepareExport(findings: Finding[], workspaces: Workspace[], registry: TagRegistry): { findings: Finding[]; panes: ExportPane[] } {
   const owners = new Map(workspaces.map(workspace => [workspace.id, workspace]))
   const exportedPanes: ExportPane[] = []
   const records = findings.map(original => {
     const finding = original.kind === 'element' ? redactSensitiveFinding(original) : original
-    const { paneSnapshot, ...record } = finding
+    const { paneSnapshot, tags: tagIds, ...record } = finding
     if (finding.paneId) {
       const owner = finding.workspaceId === null ? undefined : owners.get(finding.workspaceId)
       const pane = owner?.panes.find(pane => pane.id === finding.paneId)
       const snapshot: PaneSnapshot = owner && pane ? snapshotPane(owner, pane)
         : paneSnapshot ?? { id: finding.paneId, label: finding.role ?? 'Removed pane', context: '' }
+      const paneTags = tagNames(registry, pane?.tags)
       let entry = exportedPanes.find(pane => pane.id === snapshot.id && pane.label === snapshot.label &&
-        pane.context === snapshot.context && pane.sessionName === snapshot.sessionName)
-      if (!entry) { entry = { ...snapshot, findingIds: [] }; exportedPanes.push(entry) }
+        pane.context === snapshot.context && pane.sessionName === snapshot.sessionName && String(pane.tags ?? []) === String(paneTags))
+      if (!entry) { entry = { ...snapshot, ...(paneTags.length ? { tags: paneTags } : {}), findingIds: [] }; exportedPanes.push(entry) }
       entry.findingIds.push(finding.id)
     }
-    return record
+    const names = tagNames(registry, tagIds)
+    return names.length ? { ...record, tags: names } : record
   })
   return { findings: records, panes: exportedPanes }
 }
@@ -166,11 +171,12 @@ export function matchesFinding(finding: Finding, filter: FindingFilter): boolean
 }
 
 export function renderMarkdown(findings: Finding[], preparedAt: string, screenshotDirectory?: string, panes: ExportPane[] = [], scopeLabel?: string, workspaceInfo: WorkspaceInfo[] = []): string {
-  const infoSection = workspaceInfo.length ? `## Workspace info\n\n${workspaceInfo.map(({ name, info }) => {
+  const infoSection = workspaceInfo.length ? `## Workspace info\n\n${workspaceInfo.map(({ name, info, tags }) => {
     let fenceLength = 3
     for (const [run] of info.matchAll(/~{3,}/g)) fenceLength = Math.max(fenceLength, run.length + 1)
     const fence = '~'.repeat(fenceLength)
-    return `${fence}text\n${name.replace(/[\r\n]/g, ' ')}\n\n${info}\n${fence}\n\n`
+    const tagLine = tags?.length ? `Tags: ${tags.join(', ')}\n` : ''
+    return `${fence}text\n${name.replace(/[\r\n]/g, ' ')}\n${tagLine}${info ? `\n${info}\n` : ''}${fence}\n\n`
   }).join('')}` : ''
   const paneSection = panes.length ? `## Panes\n\n\`\`\`json\n${JSON.stringify(panes, null, 2).replace(/`/g, '\\u0060')}\n\`\`\`\n\n` : ''
   const scope = scopeLabel ? `Scope: ${scopeLabel.replace(/[\r\n]/g, ' ')}\n\n` : ''
@@ -182,8 +188,9 @@ export function renderMarkdown(findings: Finding[], preparedAt: string, screensh
     }
     const details = JSON.stringify(finding, null, 2).replace(/`/g, '\\u0060')
     const screenshot = finding.kind === 'element' ? `Screenshot: ${finding.screenshot}\n\n` : ''
+    const tags = finding.tags?.length ? `Tags: ${finding.tags.join(', ')}\n\n` : ''
     const role = (finding.role || 'General note').replace(/[\r\n]/g, ' ')
-    return `## ${index + 1}. ${role}\n\n${screenshot}\`\`\`json\n${details}\n\`\`\`\n`
+    return `## ${index + 1}. ${role}\n\n${tags}${screenshot}\`\`\`json\n${details}\n\`\`\`\n`
   }).join('\n')
 }
 
@@ -193,7 +200,8 @@ export function copyPane(source: Pane, panes: Pane[], id: string, startUrl: stri
     const ending = ` ${suffix++}`
     label = source.label.slice(0, 120 - ending.length) + ending
   } while (panes.some(pane => pane.label === label))
-  const { wakeUrl: _wakeUrl, ...settings } = source
+  // New panes start untagged; tags describe the original pane, not its copy.
+  const { wakeUrl: _wakeUrl, tags: _tags, ...settings } = source
   return { ...settings, id, label, startUrl }
 }
 
@@ -203,6 +211,7 @@ export function initialState(): AppState {
     revision: 0, panes: first.panes, findings: [], sensitivePaths: [...defaultSensitivePaths], lastExport: null,
     chrome: { sidebarHidden: false, topBarHidden: false, toolbarsHidden: false, zen: false, keyboardShortcuts: false,
       workspaceShortcuts: false, workspaceChord: defaultWorkspaceChord, pickByLetter: false },
-    tiling: first.tiling, workspaces: [first], folders: [], activeWorkspaceId: first.id, liveWorkspaceIds: [first.id]
+    tiling: first.tiling, workspaces: [first], folders: [], activeWorkspaceId: first.id, liveWorkspaceIds: [first.id],
+    tagRegistry: emptyTagRegistry()
   }
 }

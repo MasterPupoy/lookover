@@ -6,6 +6,21 @@ export type RoleColour = typeof roleColours[number]
 export interface Session { id: string; name: string; colour: RoleColour }
 export type SessionTarget = { sessionId: string } | { newSession: string }
 
+// One app-wide registry. Items store tag IDs; definition order is display and sort order.
+export interface TagNamespace { id: string; name: string; exclusive: boolean; colour?: RoleColour }
+export interface Tag { id: string; namespaceId: string | null; name: string; colour?: RoleColour }
+export interface TagRegistry { namespaces: TagNamespace[]; tags: Tag[] }
+export type TaggableKind = 'finding' | 'pane' | 'workspace'
+export interface TagTarget { kind: TaggableKind; id: string }
+export type TagCondition = { tagId: string } | { namespaceId: string }
+export type TagCommand =
+  | { kind: 'apply' | 'remove'; target: TagTarget; tagId: string }
+  | { kind: 'create'; text: string; colour?: RoleColour | null; target?: TagTarget }
+  | { kind: 'createNamespace'; name: string; exclusive: boolean; colour: RoleColour | null }
+  | { kind: 'editNamespace'; id: string; name: string; exclusive: boolean; colour: RoleColour | null }
+  | { kind: 'editTag'; id: string; name: string; colour: RoleColour | null }
+  | { kind: 'deleteTag' | 'deleteNamespace'; id: string; uses: number }
+
 export interface Pane {
   id: string
   label: string
@@ -14,6 +29,7 @@ export interface Pane {
   session: string
   width: number | 'fill'
   context: string
+  tags?: string[]
 }
 export interface SavedLink { id: string; label: string; url: string; session?: string }
 export interface WorkspaceFolder { id: string; name: string; parentId: string | null }
@@ -28,6 +44,7 @@ export interface Workspace {
   tiling: Tiling
   lastOpenedAt: string | null
   links: SavedLink[]
+  tags?: string[]
 }
 export type FindingScope = { kind: 'workspace' | 'folder'; id: string } | { kind: 'all' | 'unfiled' }
 export type WorkspaceCommand =
@@ -59,8 +76,8 @@ export interface Selection {
   timestamp: string
 }
 export interface PaneSnapshot { id: string; label: string; context: string; sessionName?: string }
-export interface ExportPane extends PaneSnapshot { findingIds: string[] }
-export interface WorkspaceInfo { id: string; name: string; info: string }
+export interface ExportPane extends PaneSnapshot { findingIds: string[]; tags?: string[] }
+export interface WorkspaceInfo { id: string; name: string; info: string; tags?: string[] }
 export interface FindingFilter {
   paneId?: string
   archive: 'active' | 'archived' | 'all'
@@ -76,6 +93,7 @@ interface FindingBase extends FindingAgentFields {
   exportedAt?: string
   archivedAt?: string
   paneSnapshot?: PaneSnapshot
+  tags?: string[]
 }
 export interface ElementFinding extends Selection, FindingBase {
   kind: 'element'
@@ -116,6 +134,7 @@ export interface AppState {
   liveWorkspaceIds: string[]
   activityCursor?: number
   agentSeen?: number
+  tagRegistry: TagRegistry
 }
 export interface HttpAuthChallenge {
   id: string
@@ -170,5 +189,6 @@ export interface ReviewAPI {
   copyForAgent(ids?: string[], scope?: FindingScope): Promise<AppState>
   copyFinding(id: string, scope?: FindingScope): Promise<void>
   onEvent(listener: (event: ReviewEvent) => void): () => void
+  changeTags(command: TagCommand): Promise<AppState>
   copyExportPath(): Promise<void>
 }

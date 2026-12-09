@@ -11,7 +11,8 @@ import { applyWorkspaceCommand, findingScopeLabel, inScope, LIVE_PANE_LIMIT, liv
 import { copyPane, findingsByIds, findingsToSend, initialState, isSensitive, minimalSelection, nextRoleColour, pageUrl, prepareExport, redactSensitiveFinding, renderMarkdown, safeResumeUrl, screenshotName, sensitivePageUrl, snapshotPane } from '../shared/logic'
 import { chromeShortcuts, type AppState, type ElementFinding, type Finding, type FindingScope, type HttpAuthChallenge, type LinkAction, type Pane, type ReviewEvent, type Selection, type Session, type SessionTarget, type Workspace } from '../shared/model'
 import { pathsSchema } from '../shared/element-schema'
-import { batchIdsSchema, chromeSchema, findingScopeSchema, panesSchema, parseTiling, selectionSchema, sessionNameSchema, sessionTargetSchema, stateSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
+import { batchIdsSchema, chromeSchema, findingScopeSchema, panesSchema, parseTiling, selectionSchema, sessionNameSchema, sessionTargetSchema, stateSchema, tagCommandSchema, workspaceCommandSchema, workspaceSizeSchema } from '../shared/schema'
+import { applyTagCommand, tagNames } from '../shared/tags'
 import { addTile, retainTiles, type Tiling } from '../shared/tiling'
 import { guestWorkspaceKeys } from '../shared/workspace'
 import { productName } from '../../package.json'
@@ -420,9 +421,12 @@ async function exportBatch(rawIds: unknown, rawScope: unknown, copyForAgent = fa
     }
     findings.push(redactSensitiveFinding({ ...finding, screenshot }))
   }
-  const prepared = prepareExport(findings, state.workspaces)
+  const prepared = prepareExport(findings, state.workspaces, state.tagRegistry)
   const workspaceIds = new Set(selected.map(finding => finding.workspaceId))
-  const workspaceInfo = state.workspaces.flatMap(({ id, name, info }) => workspaceIds.has(id) && info ? [{ id, name, info }] : [])
+  const workspaceInfo = state.workspaces.flatMap(({ id, name, info, tags }) => {
+    const names = tagNames(state.tagRegistry, tags)
+    return workspaceIds.has(id) && (info || names.length) ? [{ id, name, info: info ?? '', ...(names.length ? { tags: names } : {}) }] : []
+  })
   const scopeName = scope.kind === 'workspace' ? `Workspace: ${label}` : scope.kind === 'folder' ? `Folder: ${label}` : label
   const source = { schemaVersion: 2, exportedAt, scope: scopeName, workspaceInfo, ...prepared }
   await writeFile(join(folder, 'findings.json'), JSON.stringify(source, null, 2), { mode: 0o600 })
@@ -653,8 +657,11 @@ async function start(): Promise<void> {
     const panes: Pane[] = panesSchema.parse(value).map(({ wakeUrl: _wakeUrl, ...pane }) => {
       const old = existing.get(pane.id)
       if (old && pane.session !== old.session) throw new Error('An existing pane cannot change its browser session.')
-      if (old && pane.session !== null)
-        return old.startUrl === pane.startUrl && old.wakeUrl ? { ...pane, session: pane.session, wakeUrl: old.wakeUrl } : { ...pane, session: pane.session }
+      if (old && pane.session !== null) {
+        // Tags change only through review:tags; keep the stored ones whatever the renderer sent.
+        const kept = { ...pane, session: pane.session, ...(old.tags ? { tags: old.tags } : {}) }
+        return old.startUrl === pane.startUrl && old.wakeUrl ? { ...kept, wakeUrl: old.wakeUrl } : kept
+      }
       if (state.workspaces.some(item => item.id !== state.activeWorkspaceId && item.panes.some(item => item.id === pane.id)) ||
         state.findings.some(finding => finding.paneId === pane.id))
         throw new Error('This pane ID is already in use.')
@@ -672,6 +679,10 @@ async function start(): Promise<void> {
     await savePaneLayout(panes, tiling, created)
     await closeInactiveGuests()
     return state
+  })
+  handle('review:tags', async value => {
+    const next = applyTagCommand(state, tagCommandSchema.parse(value), randomUUID)
+    return next === state ? state : persist(next)
   })
   handle('review:chrome', async value => {
     const next = await persist({ ...state, chrome: chromeSchema.parse(value) })
@@ -748,7 +759,7 @@ async function start(): Promise<void> {
     const scope = findingScope(rawScope)
     const finding = inScope(state, scope).find(finding => finding.id === id)
     if (!finding) throw new Error('Finding not found.')
-    const prepared = prepareExport([finding], state.workspaces)
+    const prepared = prepareExport([finding], state.workspaces, state.tagRegistry)
     clipboard.writeText(renderMarkdown(prepared.findings, new Date().toISOString(), captureDir, prepared.panes, findingScopeLabel(state, scope)))
   })
   handle('review:copy', async () => { if (state.lastExport) clipboard.writeText(state.lastExport) })

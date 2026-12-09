@@ -3,12 +3,26 @@ import { agentCursorSchema, findingAgentFields } from './agent-schema'
 import { nextRoleColour, redactSensitiveFinding, safeResumeUrl } from './logic'
 import { elementSchema, pageUrlSchema as url, pathsSchema } from './element-schema'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
-import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
+import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type Pane, type TagCommand, type WorkspaceCommand, type WorkspaceFolder } from './model'
+import { emptyTagRegistry, ITEM_TAG_LIMIT, itemTagsProblem, registryProblem, tagNameProblem } from './tags'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
 import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
 
 const paneId = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/)
 const name = z.string().trim().min(1).max(120)
+// Stored items omit `tags` when they have none, so an empty list is never written.
+const itemTags = z.array(paneId).min(1).max(ITEM_TAG_LIMIT).optional()
+const tagName = z.string().superRefine((value, ctx) => {
+  const problem = tagNameProblem(value)
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})
+const tagRegistrySchema = z.object({
+  namespaces: z.array(z.object({ id: paneId, name: tagName, exclusive: z.boolean(), colour: z.enum(roleColours).optional() })),
+  tags: z.array(z.object({ id: paneId, namespaceId: paneId.nullable(), name: tagName, colour: z.enum(roleColours).optional() }))
+}).superRefine((registry, ctx) => {
+  const problem = registryProblem(registry)
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})
 const paneSettings = z.object({
   id: paneId,
   label: z.string().max(120).transform(value => value.trim() || 'Unlabelled'),
@@ -64,8 +78,8 @@ const legacyElementFinding = selectionSchema.extend({
 const legacyGeneralFinding = z.object({
   ...findingBase, kind: z.literal('general'), paneId: paneId.optional(), role: z.string().max(120).optional()
 }).strict()
-const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable() })
-const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable() })
+const elementFindingSchema = legacyElementFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags })
+const generalFindingSchema = legacyGeneralFinding.extend({ workspaceId: paneId.nullable(), tags: itemTags })
 export const chromeSchema = z.object({
   sidebarHidden: z.boolean().default(false),
   topBarHidden: z.boolean().default(false),
@@ -108,10 +122,10 @@ const folderSchema = z.object({ id: paneId, name, parentId: paneId.nullable() })
 const workspaceInfo = z.string().max(WORKSPACE_INFO_LIMIT).transform(info => info.trim() ? info : '')
 const workspaceSettings = z.object({
   id: paneId, name, folderId: paneId.nullable(), tiling: tilingSchema,
-  lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema), info: workspaceInfo.default('')
+  lastOpenedAt: z.iso.datetime().nullable(), links: z.array(linkSchema), info: workspaceInfo.default(''), tags: itemTags
 })
 const savedWorkspaceSchema = z.union([
-  workspaceSettings.extend({ panes: paneList(paneSettings.extend({ session: paneId })), sessions: z.array(sessionSchema) }),
+  workspaceSettings.extend({ panes: paneList(paneSettings.extend({ session: paneId, tags: itemTags })), sessions: z.array(sessionSchema) }),
   workspaceSettings.extend({ panes: legacyPanesSchema, sessions: z.never().optional() })
     .transform(({ panes, sessions: _sessions, ...item }) => ({ ...item, ...migrateSessions(panes) }))
 ]).refine(item => validTiling(item.tiling, item.panes), 'Invalid pane layout.')
@@ -145,6 +159,19 @@ export const workspaceCommandSchema: z.ZodType<WorkspaceCommand> = z.discriminat
   z.strictObject({ kind: z.literal('setLinkSession'), workspaceId: paneId, id: paneId, session: paneId.nullable() }),
   z.strictObject({ kind: z.literal('editSession'), workspaceId: paneId, id: paneId, name, colour: z.enum(roleColours) }),
   z.strictObject({ kind: z.literal('removeSession'), workspaceId: paneId, id: paneId, clearData: z.boolean() })
+])
+
+const tagTargetSchema = z.strictObject({ kind: z.enum(['finding', 'pane', 'workspace']), id: paneId })
+const tagColourSchema = z.enum(roleColours).nullable()
+const tagText = z.string().max(200)
+const tagUses = z.number().int().nonnegative()
+export const tagCommandSchema: z.ZodType<TagCommand> = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.enum(['apply', 'remove']), target: tagTargetSchema, tagId: paneId }),
+  z.strictObject({ kind: z.literal('create'), text: tagText, colour: tagColourSchema.optional(), target: tagTargetSchema.optional() }),
+  z.strictObject({ kind: z.literal('createNamespace'), name: tagText, exclusive: z.boolean(), colour: tagColourSchema }),
+  z.strictObject({ kind: z.literal('editNamespace'), id: paneId, name: tagText, exclusive: z.boolean(), colour: tagColourSchema }),
+  z.strictObject({ kind: z.literal('editTag'), id: paneId, name: tagText, colour: tagColourSchema }),
+  z.strictObject({ kind: z.enum(['deleteTag', 'deleteNamespace']), id: paneId, uses: tagUses })
 ])
 
 const globalSchema = z.object({
@@ -199,7 +226,8 @@ const nestedStateSchema = globalSchema.extend({
   workspaces: z.array(savedWorkspaceSchema).min(1), folders: z.array(folderSchema),
   findings: z.array(z.union([elementFindingSchema, generalFindingSchema])),
   activeWorkspaceId: paneId,
-  activityCursor: agentCursorSchema.optional(), agentSeen: agentCursorSchema.optional()
+  activityCursor: agentCursorSchema.optional(), agentSeen: agentCursorSchema.optional(),
+  tagRegistry: tagRegistrySchema.prefault({ namespaces: [], tags: [] })
 }).superRefine((state, ctx) => {
   const workspaceIds = new Set(state.workspaces.map(item => item.id))
   const folders = new Set(state.folders.map(item => item.id))
@@ -208,6 +236,10 @@ const nestedStateSchema = globalSchema.extend({
   const findingIds = new Set<string>()
   const sequences = new Set<number>()
   const invalid = (message: string): void => ctx.addIssue({ code: 'custom', message })
+  const checkTags = (tags: string[]) => {
+    const problem = itemTagsProblem(state.tagRegistry, tags)
+    if (problem) invalid(problem)
+  }
   if (workspaceIds.size !== state.workspaces.length || !workspaceIds.has(state.activeWorkspaceId))
     invalid('Invalid workspace IDs or active workspace.')
   if (!validFolders(state.folders)) invalid('Invalid folder IDs or ancestry.')
@@ -221,10 +253,13 @@ const nestedStateSchema = globalSchema.extend({
       if (linkIds.has(link.id)) invalid('Duplicate saved link IDs.')
       linkIds.add(link.id)
     }
+    if (item.tags) checkTags(item.tags)
+    for (const pane of item.panes) if ('tags' in pane && pane.tags) checkTags(pane.tags)
   }
   for (const finding of state.findings) {
     if (findingIds.has(finding.id)) invalid('Duplicate finding IDs.')
     findingIds.add(finding.id)
+    if (finding.tags) checkTags(finding.tags)
     if (finding.workspaceId !== null && !workspaceIds.has(finding.workspaceId)) invalid('Finding refers to a missing workspace.')
     const paneOwner = finding.paneId ? paneOwners.get(finding.paneId) : undefined
     // Removed panes are valid; their capture snapshot stays with the finding.
@@ -262,7 +297,7 @@ const legacyStateSchema = globalSchema.extend({
     }
     const moved: Finding[] = findings.map(finding => ({ ...finding, workspaceId: first.id }))
     return finishState({ revision, chrome, lastExport, sensitivePaths,
-      findings: moved, workspaces: [first], folders: [], activeWorkspaceId: first.id })
+      findings: moved, workspaces: [first], folders: [], activeWorkspaceId: first.id, tagRegistry: emptyTagRegistry() })
   })
 
 export const stateSchema = z.union([nestedStateSchema, legacyStateSchema])

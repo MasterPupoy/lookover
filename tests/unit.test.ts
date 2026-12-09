@@ -233,10 +233,10 @@ describe('slice two export and migration', () => {
     const third = { ...second, id: 'third', paneSnapshot: { ...snapshot, context: 'different context' } }
     const fourth = { ...second, id: 'fourth', paneSnapshot: { ...snapshot, sessionName: 'Renamed session' } }
     const owner = { ...initialState().workspaces[0], panes: [pane], sessions: [{ id: pane.session, name: 'Admin session', colour: roleColours[0] }] }
-    const live = prepareExport([first, second], [owner])
+    const live = prepareExport([first, second], [owner], initialState().tagRegistry)
     expect(live.panes).toEqual([{ id: 'admin', label: 'Current admin', context: 'current context', sessionName: 'Admin session', findingIds: ['test', 'second'] }])
     expect(live.findings.every(record => !('paneSnapshot' in record))).toBe(true)
-    const removed = prepareExport([first, second, third, fourth], [])
+    const removed = prepareExport([first, second, third, fourth], [], initialState().tagRegistry)
     expect(removed.panes).toEqual([
       { ...snapshot, findingIds: ['test', 'second'] },
       { ...snapshot, context: 'different context', findingIds: ['third'] },

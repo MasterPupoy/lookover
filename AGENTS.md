@@ -21,8 +21,8 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 - `bun run build` — build main, preloads and renderer into `out/`.
 - `bun run dist` — build and package the current platform into ignored `dist/`; configuration is in `electron-builder.yml`.
 - `bun run typecheck` — TypeScript checks.
-- `bun run test` — unit tests for selectors, sensitivity, state migration, filtering/export and inline note placement.
-- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data. Covers sessions, HTTP authentication, inline notes, copy/export, archive, guest-area ratios, role colours, zen and layout changes without reloading guests. Saves fixture screenshots in `/tmp/lookover-slice5/` and HTTP authentication screenshots in `/tmp/lookover-basic-auth/`. Run `build` first.
+- `bun run test` — unit tests for selectors, sensitivity, state migration, filtering/export, tags and inline note placement.
+- `bun run e2e` — run the built app against an ephemeral loopback fixture using temporary user data. Covers sessions, HTTP authentication, inline notes, copy/export, archive, tags, guest-area ratios, role colours, zen and layout changes without reloading guests. Saves fixture screenshots in `/tmp/lookover-slice5/`, HTTP authentication screenshots in `/tmp/lookover-basic-auth/` and tag screenshots in `/tmp/lookover-tags/`. Pass `--tags` to run only the tag proof. Run `build` first.
   On a 1440×900 macOS display, the e2e's temporary app uses simple fullscreen to obtain a true 1440×900 content viewport rather than losing 25px to the menu bar.
 
 ## Entry points
@@ -34,6 +34,8 @@ Product authority: [docs/product/intent.md](docs/product/intent.md). Read it bef
 - `src/shared/model.ts` — pane/session, element/general finding and IPC contracts.
 - `src/shared/logic.ts` — selectors, sensitive paths, filter predicates and JSON-led export/Markdown preparation.
 - `src/shared/schema.ts` — IPC validation and legacy state migration.
+- `src/shared/tags.ts` — tag registry, naming, exclusivity, filtering and rename/delete rules; main applies every tag change through it.
+- `src/renderer/src/tags.ts` — tag chips, picker, filter popover and Tags manager.
 - `tests/e2e.ts` — cookie-session fixture and complete local review/export proof.
 
 Storage and operating notes: [docs/local-use.md](docs/local-use.md).

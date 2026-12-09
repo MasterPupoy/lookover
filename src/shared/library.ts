@@ -158,7 +158,8 @@ export function applyWorkspaceCommand(state: AppState, command: WorkspaceCommand
       return result
     })
     const workspace: Workspace = {
-      id, name, folderId, panes, sessions: source.sessions, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links, info: source.info ?? ''
+      id, name, folderId, panes, sessions: source.sessions, tiling: mapLayout(source.tiling, panesById), lastOpenedAt: null, links, info: source.info ?? '',
+      ...(source.tags ? { tags: source.tags } : {})
     }
     return { workspace, panesById }
   }

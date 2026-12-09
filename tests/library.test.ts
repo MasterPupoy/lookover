@@ -58,7 +58,7 @@ test('nested scope uses all descendant workspaces and never includes Unfiled not
   expect(findingsToSend(scoped, [archived.id, sent.id])).toEqual([archived, sent])
   expect(() => findingsToSend(scoped, [active.id, unrelated.id])).toThrow('no longer exists')
   expect(findingsToSend(inScope(state, { kind: 'unfiled' }), [unfiled.id])).toEqual([unfiled])
-  const prepared = prepareExport([active], saved)
+  const prepared = prepareExport([active], saved, initialState().tagRegistry)
   expect(prepared.panes[0].context).toBe('second review context')
   const label = findingScopeLabel(state, { kind: 'workspace', id: 'second' })
   expect(label).toBe('Release / Approvals / Review / second')

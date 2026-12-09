@@ -1,5 +1,5 @@
 import './style.css'
-import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type WorkspaceCommand } from '../../shared/model'
+import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type TagCommand, type TagCondition, type WorkspaceCommand } from '../../shared/model'
 import { copyPane, findingsToSend, isSensitive, matchesFinding, pageUrl } from '../../shared/logic'
 import { locateResultSchema } from '../../shared/element-schema'
 import { sameLocatePage } from '../../shared/locate'
@@ -11,6 +11,8 @@ import { findingStage, recentResolution } from '../../shared/agent-findings'
 import type { NoteConflictChoice } from '../../shared/agent-types'
 import { createAgentUI } from './agents'
 import { createLibrary } from './library'
+import { createTagUI } from './tags'
+import { conditionExists, matchesTags, sortByNamespace } from '../../shared/tags'
 
 declare global { interface Window { review: ReviewAPI } }
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -28,6 +30,8 @@ const selected = new Set<string>()
 let scope: FindingScope
 let scopedFindings: Finding[] = []
 const knownPanes = new Map<string, { pane: Pane; session: Session }>()
+// View state: rail tag filter (AND) and namespace sort reset on restart.
+let tagFilter: TagCondition[] = []
 interface PaneView {
   element: HTMLElement
   page: HTMLElement
@@ -35,6 +39,8 @@ interface PaneView {
   label: HTMLElement
   context: HTMLElement
   menuContext: HTMLElement
+  menuTags: HTMLElement
+  tags: HTMLElement
   menu: HTMLElement
   menuToggle: HTMLButtonElement
   url: HTMLInputElement
@@ -202,6 +208,16 @@ function changeLibrary(command: WorkspaceCommand): Promise<AppState> {
   actions = operation.then(() => undefined, () => undefined)
   return operation
 }
+function changeTags(command: TagCommand): Promise<AppState> {
+  const operation = actions.then(async () => {
+    const next = await api.changeTags(command)
+    applyState(next)
+    return next
+  })
+  actions = operation.then(() => undefined, () => undefined)
+  return operation
+}
+const tagUI = createTagUI({ getState: () => state, change: changeTags })
 async function navigatePane(id: string, url: string): Promise<void> {
   const view = views.get(id)
   if (!view || !state.panes.some(pane => pane.id === id)) throw new Error('This pane is no longer available.')
@@ -325,7 +341,8 @@ const library = createLibrary({
     try { return view?.webview.getURL() } catch { return undefined }
   },
   openLink: openSavedLink,
-  openInfoLink: url => openNewPage(new URL(url).hostname.slice(0, 120), url)
+  openInfoLink: url => openNewPage(new URL(url).hostname.slice(0, 120), url),
+  tags: tagUI
 })
 function openAddPane(): void {
   if (livePanes() >= LIVE_PANE_LIMIT) { library.showBudget(); return }
@@ -363,12 +380,14 @@ function applyState(next: AppState): void {
   renderChrome()
   renderPanes()
   renderPaneFilter()
+  renderTagControls()
   renderQueue()
   if (inlineNote) refreshNote('inline-note', inlineNote)
   if (editingNote) refreshNote('note', editingNote)
   agents.refresh()
   positionInlineNote()
   library.refresh()
+  tagUI.refresh()
 }
 function updatePane(id: string, patch: Partial<Pane>): void {
   act(async () => {
@@ -617,6 +636,10 @@ function createPane(pane: Pane): PaneView {
   menu.id = `pane-menu-${pane.id}`
   const menuContext = document.createElement('p')
   menuContext.className = 'menu-context'
+  const menuTags = document.createElement('div')
+  menuTags.className = 'menu-tags'
+  const tags = document.createElement('span')
+  tags.className = 'pane-tags'
   const webview = document.createElement('webview') as Electron.WebviewTag
   let pageGeneration = 0
   const resetPicker = (): void => {
@@ -717,7 +740,7 @@ function createPane(pane: Pane): PaneView {
       })
     })
   })
-  menu.append(menuContext, menuBack, menuForward, menuReload,
+  menu.append(menuContext, menuTags, menuBack, menuForward, menuReload,
     command('Split right', () => openSplit(pane.id, 'right')),
     command('Split below', () => openSplit(pane.id, 'below')),
     ...directions.map(([direction, name]) => command(`Move ${name.toLowerCase()}`, () => movePane(pane.id, direction))),
@@ -728,10 +751,11 @@ function createPane(pane: Pane): PaneView {
     copyInSession, sessionMenu,
     command('Next viewport width', () => cycleWidth(pane.id)),
     command('Note on this pane', () => openGeneralNote(pane.id)),
+    command('Tags…', () => tagUI.openPicker({ kind: 'pane', id: pane.id }, menuToggle, knownPanes.get(pane.id)?.pane.label ?? pane.label)),
     letterPick,
     command('Edit', () => openPane(state.panes.find(item => item.id === pane.id))),
     command('Remove', () => removePane(pane.id)))
-  toolbar.append(dot, label, context, back, forward, reload, url, width, pick, menuToggle)
+  toolbar.append(dot, label, context, tags, back, forward, reload, url, width, pick, menuToggle)
   toolbar.addEventListener('pointerdown', event => startPaneDrag(event, pane.id, toolbar))
   element.addEventListener('focusin', () => setCurrent(pane.id))
   webview.addEventListener('focus', () => setCurrent(pane.id))
@@ -862,7 +886,7 @@ function createPane(pane: Pane): PaneView {
   page.className = 'pane-page'
   page.append(webview)
   element.append(toolbar, menu, page)
-  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick, back, forward, reload, ready: false,
+  const view = { element, page, webview, label, context, menuContext, menuTags, tags, menu, menuToggle, url, width, pick, back, forward, reload, ready: false,
     letterPick, lastBox: { x: 0, y: 0, width: 390, height: 500 } }
   views.set(pane.id, view)
   // The article and its live guest stay attached at this DOM position for their lifetime.
@@ -1175,6 +1199,10 @@ function renderPanes(): void {
     view.context.title = pane.context
     view.context.textContent = pane.context
     view.context.hidden = !pane.context
+    view.tags.replaceChildren(tagUI.chips(pane.tags, 2))
+    view.tags.hidden = !pane.tags?.length
+    view.menuTags.replaceChildren(tagUI.chips(pane.tags))
+    view.menuTags.hidden = !pane.tags?.length
     const custom = typeof pane.width === 'number' && ![390, 768, 1280].includes(pane.width)
     view.width.options[4].textContent = custom ? `${pane.width} · Custom` : 'Custom…'
     view.width.value = custom ? 'custom' : String(pane.width)
@@ -1409,6 +1437,8 @@ function openActivityFinding(finding: Finding): void {
   $<HTMLSelectElement>('filter-kind').value = 'all'
   $<HTMLSelectElement>('filter-pane').value = ''
   $<HTMLSelectElement>('filter-archive').value = finding.archivedAt ? 'archived' : 'active'
+  tagFilter = []
+  renderTagControls()
   setFindingScope(finding.workspaceId ? { kind: 'workspace', id: finding.workspaceId } : { kind: 'unfiled' }, true)
   void actions.then(() => {
     const card = $('queue').querySelector<HTMLElement>(`article[data-finding-id="${CSS.escape(finding.id)}"]`)
@@ -1425,7 +1455,26 @@ $('filter-scope').addEventListener('change', () => {
 function shownFindings(): Finding[] {
   const current = filter()
   const status = $<HTMLSelectElement>('filter-status').value
-  return scopedFindings.filter(finding => (status === 'all' || findingStage(finding) === status) && matchesFinding(finding, current))
+  return scopedFindings.filter(finding => (status === 'all' || findingStage(finding) === status) && matchesFinding(finding, current) &&
+    matchesTags(state.tagRegistry, finding.tags, tagFilter))
+}
+function renderTagControls(): void {
+  const registry = state.tagRegistry
+  tagFilter = tagFilter.filter(condition => conditionExists(registry, condition))
+  const filterButton = $('filter-tags')
+  filterButton.textContent = tagFilter.length ? `Filter by tag (${tagFilter.length})` : 'Filter by tag'
+  const chips = $('tag-filter-chips')
+  chips.replaceChildren(...tagUI.conditionChips(tagFilter, setTagFilter))
+  chips.hidden = !tagFilter.length
+  const sort = $<HTMLSelectElement>('filter-sort')
+  const previous = sort.value
+  sort.replaceChildren(new Option('Newest first', ''), ...registry.namespaces.map(namespace => new Option(`Sort by ${namespace.name}`, namespace.id)))
+  sort.value = registry.namespaces.some(namespace => namespace.id === previous) ? previous : ''
+}
+function setTagFilter(next: TagCondition[]): void {
+  tagFilter = next
+  renderTagControls()
+  renderQueue()
 }
 function renderPaneFilter(): void {
   const select = $<HTMLSelectElement>('filter-pane')
@@ -1489,7 +1538,9 @@ function renderQueue(): void {
     empty.textContent = scopedFindings.length ? 'No findings match these filters.' : 'No findings in this scope.'
     $('queue').append(empty)
   }
-  for (const finding of [...shown].reverse()) {
+  const sortBy = $<HTMLSelectElement>('filter-sort').value
+  const newestFirst = [...shown].reverse()
+  for (const finding of sortBy ? sortByNamespace(state.tagRegistry, newestFirst, sortBy) : newestFirst) {
     const card = document.createElement('article')
     card.className = 'finding'
     card.classList.toggle('selected', selected.has(finding.id))
@@ -1559,6 +1610,7 @@ function renderQueue(): void {
       context.textContent = 'No page or element'
       card.append(context)
     }
+    card.append(tagUI.chips(finding.tags))
     const controls = document.createElement('div')
     controls.className = 'finding-actions'
     if (finding.kind === 'element') {
@@ -1575,6 +1627,9 @@ function renderQueue(): void {
       } else controls.append(locate)
     }
     controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, cardScope); status('Finding copied. Its sent status is unchanged.') })))
+    const tagsButton = button('Tags…', () => tagUI.openPicker({ kind: 'finding', id: finding.id }, tagsButton, findingLabel(finding)), `Tags for ${findingLabel(finding)}`)
+    tagsButton.setAttribute('aria-haspopup', 'dialog')
+    controls.append(tagsButton)
     if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
     if (finding.archivedAt) controls.append(
       button('Delete permanently', () => act(async () => {
@@ -2091,7 +2146,9 @@ $('sensitive-form').addEventListener('submit', event => {
     status('Sensitive paths saved.')
   })
 })
-for (const id of ['filter-pane', 'filter-archive', 'filter-status', 'filter-kind', 'filter-search']) {
+$('filter-tags').addEventListener('click', () => tagUI.openFilter($('filter-tags'), 'Filter findings by tag', () => tagFilter, setTagFilter))
+$('manage-tags').addEventListener('click', () => tagUI.openManager())
+for (const id of ['filter-pane', 'filter-archive', 'filter-status', 'filter-kind', 'filter-search', 'filter-sort']) {
   $(id).addEventListener(id === 'filter-search' ? 'input' : 'change', renderQueue)
 }
 $('select-shown').addEventListener('click', () => { for (const finding of shownFindings()) selected.add(finding.id); renderQueue() })

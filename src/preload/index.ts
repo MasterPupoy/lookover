@@ -4,6 +4,7 @@ import type { ReviewAPI, ReviewEvent } from '../shared/model'
 const api: ReviewAPI = {
   load: () => ipcRenderer.invoke('review:load'),
   changeWorkspace: (command, revision) => ipcRenderer.invoke('review:change-workspace', command, revision),
+  changeTags: command => ipcRenderer.invoke('review:tags', command),
   savePanes: (panes, revision, tiling, newSessionName) => ipcRenderer.invoke('review:panes', panes, revision, tiling, newSessionName),
   saveChrome: chrome => ipcRenderer.invoke('review:chrome', chrome),
   saveTiling: (tiling, revision) => ipcRenderer.invoke('review:tiling', tiling, revision),
