@@ -12,6 +12,20 @@ Toggle **Pick** in a pane toolbar, hover to see the orange outline, then click. 
 
 While a screenshot is being captured, wheel, touch-scroll and keyboard input are blocked until capture finishes. If the page moves or resizes programmatically, capture is rejected; pick the element again. In-page navigation also cancels pick mode.
 
+## Find an element again
+
+Click **Locate** on an element finding to look in the pane where you captured it. Locate restores a parked pane without reloading it and saves the restored layout as usual. If the pane was removed or belongs to another workspace, Locate is unavailable. General notes have no Locate button.
+
+If the pane's origin, path or query differs from the finding's URL, choose **Open finding URL in this pane** to navigate and locate after loading, or **Cancel** to stay put. A different `#fragment` does not require navigation. Sensitive findings use their saved URL, which has no query or fragment.
+
+- **Located exactly:** the saved selector points to one element with the saved tag.
+- **Likely match:** the selector still works but the text changed substantially, or one same-tag element scored well ahead of the others.
+- **Not found on this page:** no match was strong enough, or several candidates were too close. The pane does not scroll or outline anything.
+
+Exact and likely matches scroll into view with the orange Pick outline. A page click, Escape, navigation or the next Locate clears it. Matching creates no finding, screenshot or activity entry and does not change saved state. The only saved change is the normal layout restore if the pane was parked.
+
+The status says when Locate skips text on a sensitive path. Locate is a reviewer action only. Agents cannot read or control the live page.
+
 ## General notes and pane context
 
 **+ Note**, available in either the expanded or collapsed findings rail, creates a standalone note, optionally associated with a pane/role. General notes never collect a page URL, selector, screenshot or other page data. They queue and copy/export alongside element findings.
@@ -148,4 +162,4 @@ Guest pages have no Node integration, use context isolation and sandboxing, and 
 
 Agents can see session names on ordinary pane-associated findings, but get no partition keys, browser data or page control. Finding URLs omit queries and fragments; captured text, attributes, titles and input values stay out of agent finding fields. Sensitive-path findings include only reviewer notes, finding identifiers and activity/state. Screenshots are sent unmasked and can show anything visible on the page, including typed values. Avoid annotating sensitive screens or add them to **Sensitive paths**. Never place secrets in review notes, workspace info or pane context.
 
-No synced navigation, agent execution, workspace import/export, or selector re-location after reload is included. Frames can be selected as outer elements; the picker does not inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).
+No synced navigation, agent execution or workspace import/export is included. Frames can be selected as outer elements. Picking and Locate cannot inspect inside cross-origin iframes or closed shadow roots. The local fixture proves the flow with synthetic roles, not compatibility with every target application. Distribution builds are unsigned by a trusted publisher; see the [first-launch instructions](../README.md#first-launch).

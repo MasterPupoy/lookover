@@ -6,6 +6,8 @@ export default defineConfig({
   main: {},
   preload: {
     build: {
+      // The sandboxed guest cannot require Zod from node_modules.
+      externalizeDeps: { exclude: ['zod'] },
       rollupOptions: {
         input: {
           index: resolve('src/preload/index.ts'),

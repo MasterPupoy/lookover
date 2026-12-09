@@ -1,17 +1,12 @@
 import { z } from 'zod'
 import { agentCursorSchema, findingAgentFields } from './agent-schema'
-import { nextRoleColour, pageUrl, redactSensitiveFinding, safeResumeUrl } from './logic'
+import { nextRoleColour, redactSensitiveFinding, safeResumeUrl } from './logic'
+import { elementSchema, pageUrlSchema as url, pathsSchema } from './element-schema'
 import { blankWorkspace, DEFAULT_WORKSPACE_ID, LIVE_PANE_LIMIT, projectWorkspace } from './library'
 import { roleColours, WORKSPACE_INFO_LIMIT, type AppState, type Finding, type Pane, type WorkspaceCommand, type WorkspaceFolder } from './model'
 import { migrateTiling, tileIds, type Tile, type Tiling } from './tiling'
 import { defaultWorkspaceChord, validWorkspaceChord } from './workspace'
 
-const url = z.string().max(8192).transform((value, ctx) => {
-  try { return pageUrl(value) } catch {
-    ctx.addIssue({ code: 'custom', message: 'Use an HTTP(S) URL without embedded credentials.' })
-    return z.NEVER
-  }
-})
 const paneId = z.string().regex(/^[a-zA-Z0-9-]{1,80}$/)
 const name = z.string().trim().min(1).max(120)
 const paneSettings = z.object({
@@ -50,21 +45,10 @@ function migrateSessions(legacyPanes: z.infer<typeof legacyPanesSchema>) {
   const panes = legacyPanes.map(({ colour: _colour, hidden: _hidden, ...pane }) => pane)
   return { panes, sessions }
 }
-const coordinate = z.number().finite().min(-1e7).max(1e7)
-export const selectionSchema = z.object({
-  url, title: z.string().max(1000), selector: z.string().max(8192),
-  tag: z.string().max(100), text: z.string().max(2000).optional(),
-  attrs: z.object({
-    id: z.string().max(2000).optional(), 'data-testid': z.string().max(2000).optional(),
-    'aria-label': z.string().max(2000).optional(), name: z.string().max(2000).optional(),
-    role: z.string().max(2000).optional(), href: z.string().max(2000).optional()
-  }).optional(),
-  bbox: z.object({ x: coordinate, y: coordinate, width: coordinate.nonnegative(), height: coordinate.nonnegative() }),
-  viewport: z.object({ width: coordinate.nonnegative(), height: coordinate.nonnegative() }),
-  timestamp: z.iso.datetime()
+export const selectionSchema = elementSchema.extend({
+  url, title: z.string().max(1000), timestamp: z.iso.datetime()
 })
 export const batchIdsSchema = z.array(z.uuid()).refine(ids => new Set(ids).size === ids.length, 'Duplicate finding IDs.').optional()
-export const pathsSchema = z.array(z.string().max(500).transform(value => value.trim())).max(100).transform(paths => paths.filter(Boolean))
 const findingBase = {
   id: z.uuid(), note: z.string().max(20000), timestamp: z.iso.datetime(),
   exportedAt: z.iso.datetime().optional(),

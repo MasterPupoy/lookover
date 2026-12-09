@@ -13,6 +13,7 @@ import { assertReviewRelaunch, proveReview } from './e2e-review-proofs'
 import { proveWorkspaces } from './e2e-workspaces'
 import { proveAgents } from './e2e-agents'
 import { proveSessions } from './e2e-sessions'
+import { proveLocate, relocateFixture, type RelocateVariant } from './e2e-relocate'
 
 const userData = await mkdtemp(join(tmpdir(), 'review-e2e-'))
 const authUser = 'reviewer'
@@ -24,6 +25,7 @@ const authSecrets = [authPassword, wrongAuthPassword, authToken, Buffer.from(`${
   .flatMap(value => [Buffer.from(value), Buffer.from(value, 'utf16le')])
 let authChallenges = 0
 let slowNavigationRequests = 0
+let relocateVariant: RelocateVariant = 'initial'
 const server = createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://app.example.test')
   if (url.pathname === '/waiting') { slowNavigationRequests++; return }
@@ -52,6 +54,7 @@ const server = createServer((request, response) => {
     <output id="clicks">0</output>
     <script>window.clicks=0;document.querySelector('#action')?.addEventListener('click',()=>{document.querySelector('#clicks').textContent=String(++window.clicks)})</script>
     ${url.pathname.startsWith('/proof') ? proofFixture : ''}
+    ${url.pathname === '/relocate' ? relocateFixture(relocateVariant) : ''}
     <div style="height:1800px" aria-hidden="true"></div>
     </body></html>`)
 })
@@ -1600,7 +1603,7 @@ async function proveGuestLoadFailure(): Promise<void> {
   console.log('PASS guest load failure names its pane; aborted loads and IPC logs stay quiet')
 }
 
-try {
+async function proveReviewFixtures(): Promise<void> {
   const onlySessions = process.argv.includes('--sessions')
   const onlyWorkspaces = process.argv.includes('--workspaces')
   const onlyAgents = process.argv.includes('--agents')
@@ -1642,6 +1645,27 @@ try {
       page: () => page, app: () => application!, data, base, guestIds, guestValue, waitRole, pointer: pointAtElement,
       close: async () => { await application!.close(); application = undefined },
       launch: () => launch(data)
+    })
+  }
+}
+
+try {
+  const flags = process.argv.slice(2)
+  if (!flags.includes('--relocate')) await proveReviewFixtures()
+  if (!flags.length || flags.includes('--relocate')) {
+    if (application) { await application.close(); application = undefined }
+    const data = join(userData, 'relocate')
+    await launch(data)
+    await mkdir('/tmp/lookover-relocate', { recursive: true })
+    await proveLocate({
+      page, data, base, addPaneAt, guestIds, guestValue, annotate, paneMenu, clickElement, stateNow,
+      setVariant: variant => { relocateVariant = variant },
+      nativeEscape: id => nativeKey('Escape', [], id),
+      captureShell: async path => {
+        const png = await application!.evaluate(async ({ BrowserWindow }) =>
+          (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'))
+        await writeFile(path, Buffer.from(png, 'base64'))
+      }
     })
   }
   console.log('PASS e2e complete (temporary userData only)')

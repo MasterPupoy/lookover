@@ -8,11 +8,16 @@ All notable changes to Lookover are recorded here. The format follows [Keep a Ch
 
 - Named browser sessions per workspace. Add panes to a session, open a page or pane copy in another session, and set a session for a saved link. Rename, recolour or remove unused sessions from **Sessions…**.
 - Finding exports, **Copy for agent**, and approved agent reads include session names without exposing browser data or partition keys.
+- **Locate** on element findings scrolls to and outlines an exact or likely match in the original pane. It asks before opening a different URL and leaves the saved finding and screenshot unchanged.
 
 ### Changed
 
 - Pane colours come from their sessions. Existing panes keep their Chromium partitions and sign-ins on upgrade.
 - Parked pane chips use a small icon instead of the parked text, including in zen. Hover for the explanation or click to restore.
+
+### Fixed
+
+- Visible tiles no longer stay 36 pixels short after leaving zen. The tile layout now measures the workspace after hiding the pane strip.
 
 ## [0.4.0] - 2026-12-09
 

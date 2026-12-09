@@ -56,7 +56,7 @@ Using a controlled test application: two panes are logged in as different roles 
 3. **Screenshot:** each annotation stores a PNG of the pane with the element outlined. Skipped, and recorded as skipped, when the page URL matches the sensitive-path list (default: login, MFA/two-factor, recovery paths; editable).
 4. **Queue and export:** a side panel lists pending findings across panes; edit or delete before export. "Export batch" writes one folder with `findings.md`, `findings.json` and the PNGs, shows its path with a copy button, and marks those findings exported.
 
-Deferred: synced navigation, MCP endpoint, re-locating findings after reload.
+Deferred at the time: synced navigation, MCP endpoint, [re-locating findings after reload](#locating-findings).
 
 ## Second slice: review and hand-off
 
@@ -112,7 +112,7 @@ The role colour comes from the pane's session. The first unused palette colour i
 
    **More → Keyboard shortcuts** is off by default, including on existing profiles. When off, Lookover does not intercept Cmd/Ctrl+Shift+F/T/B/Enter. When on, these chords toggle findings, the app bar, pane toolbars and zen in the shell or a focused guest. Local controls keep their own keys, including Escape for Pick and note dismissal, Cmd/Ctrl+Enter to save a note, and arrow keys on focused separators. Every chrome action remains reachable by mouse.
 
-Still deferred: synced navigation, MCP endpoint, re-locating findings after reload.
+Still deferred at the time: synced navigation, MCP endpoint, [re-locating findings after reload](#locating-findings).
 
 ## Fifth slice: tiling and workspace mode
 
@@ -206,6 +206,14 @@ The operator requested panes and links that can open in a chosen session. Sessio
 - On upgrade, each workspace gets one session per distinct stored partition. The first pane using that partition supplies the initial name and colour. Partition keys do not change. Exports, copies and scoped finding reads can show the session name, never the partition key or its browser data. Sensitive agent findings still omit pane context.
 
 Lookover does not store target credentials. See [Local use](../local-use.md#browser-sessions).
+
+## Locating findings
+
+The operator asked to find a captured element again in its live pane after a reload, even if its selector has changed. **Locate** only looks in the finding's original pane in the open workspace. It uses the normal layout action to restore a parked pane. If origin, path or query differs, it offers to open the saved URL first. Fragments do not affect the comparison.
+
+The isolated guest tries the saved selector before scoring alternatives. A unique, rendered element with the same tag is exact. When there is saved text and the normalized text similarity falls below 60%, it is likely instead. Fallback compares up to 500 same-tag elements and declines to guess when the set is larger. It awards 8 points for a matching ID or test ID, up to 4 for other identifying attributes (2 each), up to 5 for text similarity, and up to 2 for centre proximity within a quarter of the normalized viewport. A result needs at least 8 points and a 2.5-point lead. Position alone cannot break a tie. Text similarity is the overlap of distinct words after folding case and whitespace, divided by the average word count. The guest skips text entirely on sensitive paths and returns only the confidence and whether it skipped text, not live page data.
+
+Locate scrolls and uses the Pick outline on exact and likely matches. The reviewer must click to navigate. Matching does not save or modify findings, screenshots, layout or history. Restoring a parked pane is the separate, saved layout action. Agents do not get Locate because it reads the live page.
 
 ## Backlog (not scheduled)
 

@@ -1,6 +1,9 @@
 import { ipcRenderer } from 'electron'
 import { buildSelector, defaultSensitivePaths, isSensitive, minimalSelection } from '../shared/logic'
 import type { SelectorPart } from '../shared/logic'
+import { locateRequestSchema, type locateResultSchema } from '../shared/element-schema'
+import { fallbackMatch, identifyingAttributes, locateCandidateLimit, sameLocatePage, selectorConfidence } from '../shared/locate'
+import type { z } from 'zod'
 import type { Selection } from '../shared/model'
 
 let picking = false
@@ -10,6 +13,7 @@ let shield: HTMLDivElement | null = null
 let sensitivePaths = defaultSensitivePaths
 let noteTarget: Element | undefined
 let noteTracking: AbortController | undefined
+let locationTracking: AbortController | undefined
 const hintLetters = 'abcdefghijklmnoqrstuvwxyz' // p switches to mouse picking
 const hintElements = new Map<string, { element: Element; badge: HTMLSpanElement }>()
 let hintOverlay: HTMLElement | undefined
@@ -23,7 +27,15 @@ function clearHints(): void {
   hintOverlay = undefined
   hintElements.clear()
 }
+function clearLocation(): void {
+  if (!locationTracking) return
+  locationTracking.abort()
+  locationTracking = undefined
+  outline?.remove()
+  outline = null
+}
 function clear(): void {
+  clearLocation()
   clearHints()
   picking = false
   locked = false
@@ -63,6 +75,86 @@ function selector(element: Element): string {
   }
   return buildSelector(parts)
 }
+// Never read values or the text inside form controls or editable regions.
+const excludedText = 'input, textarea, select, option, script, style, [contenteditable]'
+function locateText(element: Element): string {
+  if (element.closest(excludedText)) return ''
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!(node instanceof Element)) return NodeFilter.FILTER_ACCEPT
+      return node.matches(excludedText) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+    }
+  })
+  let text = ''
+  for (let node = walker.nextNode(); node && text.length < 2000; node = walker.nextNode()) {
+    const chunk = (node as Text).data
+    text += (text ? chunk : chunk.trimStart()).slice(0, 2000 - text.length)
+  }
+  return text.trimEnd()
+}
+
+function renderedBox(element: Element): DOMRect | undefined {
+  if (!element.checkVisibility({ visibilityProperty: true })) return
+  const box = element.getBoundingClientRect()
+  if (box.width && box.height) return box
+}
+
+function* locateCandidates(saved: Pick<Selection, 'tag' | 'attrs'>, useText: boolean) {
+  const elements = document.getElementsByTagNameNS('*', saved.tag)
+  // A partial scan could hide a tied or stronger candidate. Fail closed.
+  if (elements.length > locateCandidateLimit) return
+  for (const element of elements) {
+    if (element.localName !== saved.tag) continue
+    const bbox = renderedBox(element)
+    if (!bbox) continue
+    let attrs: Record<string, string> | undefined
+    if (saved.attrs) {
+      for (const key of identifyingAttributes) {
+        if (!saved.attrs[key]) continue
+        const value = element.getAttribute(key)
+        if (value !== null) (attrs ??= {})[key] = value.slice(0, 2000)
+      }
+    }
+    yield { element, attrs, text: useText ? locateText(element) : undefined, bbox }
+  }
+}
+
+ipcRenderer.on('picker:clear-location', clearLocation)
+ipcRenderer.on('picker:locate', (_, value: unknown) => {
+  clearLocation()
+  const request = locateRequestSchema.safeParse(value)
+  if (!request.success) return
+  const { id, url, element: saved, sensitivePaths } = request.data
+  const sensitive = isSensitive(location.href, sensitivePaths)
+  const reply = (match: z.infer<typeof locateResultSchema>['match']) =>
+    ipcRenderer.sendToHost('picker:located', { id, match, sensitive })
+  if (!sameLocatePage(location.href, url)) { reply('wrong-page'); return }
+  if (picking || locked || hintOverlay) { reply('busy'); return }
+  let exact: Element | undefined
+  try {
+    const matches = document.querySelectorAll(saved.selector)
+    if (matches.length === 1 && matches[0].localName === saved.tag) exact = matches[0]
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== 'SyntaxError') throw error
+  }
+  if (exact && !renderedBox(exact)) exact = undefined
+  const element = exact ?? fallbackMatch(saved, { width: innerWidth, height: innerHeight },
+    locateCandidates(saved, !sensitive && !!saved.text), sensitive)?.element
+  if (!element) { reply('not-found'); return }
+  const match = exact ? selectorConfidence(saved.text, () => locateText(element), sensitive) : 'likely'
+  element.scrollIntoView({ block: 'center', behavior: 'instant' })
+  locationTracking = new AbortController()
+  const { signal } = locationTracking
+  const follow = (): void => {
+    if (element.isConnected) highlight(element)
+    else clearLocation()
+  }
+  window.addEventListener('scroll', follow, { capture: true, passive: true, signal })
+  window.addEventListener('resize', follow, { signal })
+  follow()
+  reply(match)
+})
+
 function capture(element: Element): Selection {
   const rect = element.getBoundingClientRect()
   const selection: Selection = {
@@ -72,7 +164,7 @@ function capture(element: Element): Selection {
   }
   if (isSensitive(selection.url, sensitivePaths)) return minimalSelection(selection)
   const attrs: Record<string, string> = {}
-  for (const key of ['id', 'data-testid', 'aria-label', 'name', 'role', 'href']) {
+  for (const key of identifyingAttributes) {
     const value = element.getAttribute(key)
     if (value !== null) attrs[key] = value.slice(0, 2000)
   }
@@ -207,6 +299,7 @@ window.addEventListener('pointermove', event => {
 }, true)
 for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
   window.addEventListener(type, event => {
+    if (type === 'click') clearLocation()
     if (!picking && !locked) return
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -223,6 +316,7 @@ for (const type of ['wheel', 'touchmove']) {
   }, { capture: true, passive: false })
 }
 window.addEventListener('keydown', event => {
+  if (event.key === 'Escape') clearLocation()
   if (!picking) return
   if (locked) { event.preventDefault(); event.stopImmediatePropagation(); return }
   if (event.key === 'Escape') { clear(); ipcRenderer.sendToHost('picker:cancel'); return }

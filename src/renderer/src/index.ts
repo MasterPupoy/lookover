@@ -1,6 +1,8 @@
 import './style.css'
-import { chromeShortcuts, type AppState, type Box, type ChromeState, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type WorkspaceCommand } from '../../shared/model'
-import { copyPane, findingsToSend, matchesFinding, pageUrl } from '../../shared/logic'
+import { chromeShortcuts, type AppState, type Box, type ChromeState, type ElementFinding, type Finding, type FindingFilter, type FindingScope, type HttpAuthChallenge, type Pane, type ReviewAPI, type SavedLink, type Selection, type Session, type WorkspaceCommand } from '../../shared/model'
+import { copyPane, findingsToSend, isSensitive, matchesFinding, pageUrl } from '../../shared/logic'
+import { locateResultSchema } from '../../shared/element-schema'
+import { sameLocatePage } from '../../shared/locate'
 import { addTile, equalise, goToPane, maximise, neighbour, parkPane, preset, projectTiles, resizeTile, SPLIT_REFUSAL, splitPane, swapPanes, tileIds, type Direction, type Divider, type LayoutPreset, type Tiling } from '../../shared/tiling'
 import { validWorkspaceChord, workspaceChords, workspaceKeyGroups } from '../../shared/workspace'
 import { placeInlineNote } from './inline-note'
@@ -42,9 +44,18 @@ interface PaneView {
   forward: HTMLButtonElement
   reload: HTMLButtonElement
   letterPick: HTMLButtonElement
+  ready: boolean
   lastBox: Box
 }
 const views = new Map<string, PaneView>()
+interface LocateAttempt {
+  id: string
+  finding: ElementFinding
+  phase: 'restoring' | 'page' | 'prompt' | 'opening' | 'matching' | 'result'
+  message: string
+  navigationStarted?: boolean
+}
+let locating: LocateAttempt | undefined
 let splitRequest: { id: string; direction: Direction } | undefined
 let workspaceMode = false
 let modeOrigin: string | null = null
@@ -197,6 +208,95 @@ async function navigatePane(id: string, url: string): Promise<void> {
   await api.navigatePane(id, view.webview.getWebContentsId(), url)
 }
 
+function locateCard(finding: ElementFinding): HTMLElement | null {
+  // Finding IDs are validated UUIDs.
+  return $('queue').querySelector(`[data-finding-id="${finding.id}"]`)
+}
+
+function locateUnavailable(finding: ElementFinding): string | undefined {
+  if (!knownPanes.has(finding.paneId)) return 'The finding’s pane was removed.'
+  if (finding.workspaceId !== state.activeWorkspaceId) return 'Open this finding’s workspace to locate its element.'
+}
+
+function renderLocate(card: HTMLElement, attempt?: LocateAttempt): void {
+  card.querySelector('.locate-message')!.textContent = attempt?.message ?? ''
+  card.querySelector<HTMLElement>('.locate-prompt')!.hidden = attempt?.phase !== 'prompt'
+}
+
+function locateStatus(attempt: LocateAttempt, phase: LocateAttempt['phase'], message: string): void {
+  if (locating !== attempt) return
+  attempt.phase = phase
+  attempt.message = `${findingLabel(attempt.finding)}: ${message}`
+  const card = locateCard(attempt.finding)
+  if (card) renderLocate(card, attempt)
+}
+
+function clearLocatedElement(): void {
+  if (locating?.phase !== 'matching' && locating?.phase !== 'result') return
+  const view = views.get(locating.finding.paneId)
+  if (view?.ready) void view.webview.send('picker:clear-location').catch(() => {}) // The document may be leaving.
+}
+
+function cancelLocate(focusButton = false): void {
+  if (!locating) return
+  clearLocatedElement()
+  const card = locateCard(locating.finding)
+  locating = undefined
+  if (!card) return
+  renderLocate(card)
+  if (focusButton) card.querySelector<HTMLButtonElement>('.locate-button')?.focus()
+}
+
+function locateWhenReady(attempt: LocateAttempt, view: PaneView): void {
+  if (locating !== attempt || !['page', 'opening'].includes(attempt.phase) ||
+      (attempt.phase === 'opening' && !attempt.navigationStarted) || !view.ready || view.webview.isLoadingMainFrame()) return
+  const { url, selector, tag, text, attrs, bbox, viewport } = attempt.finding
+  if (!sameLocatePage(view.webview.getURL(), url)) {
+    if (attempt.phase === 'opening') locateStatus(attempt, 'result', 'The finding URL did not open.')
+    else locateStatus(attempt, 'prompt', 'This pane is on a different page.')
+    return
+  }
+  const sensitivePaths = state.sensitivePaths
+  locateStatus(attempt, 'matching', 'Locating…')
+  void view.webview.send('picker:locate', {
+    id: attempt.id, url, sensitivePaths,
+    element: { selector, tag, text: isSensitive(url, sensitivePaths) ? undefined : text, attrs, bbox, viewport }
+  }).catch(() => locateStatus(attempt, 'result', 'Could not locate the element. Try again after the page loads.'))
+}
+
+function startLocate(finding: ElementFinding): void {
+  if (locateUnavailable(finding)) return
+  const view = views.get(finding.paneId)
+  if (!view) return
+  cancelLocate()
+  const attempt: LocateAttempt = { id: crypto.randomUUID(), finding, phase: 'page', message: '' }
+  locating = attempt
+  const locate = (): void => {
+    if (locating !== attempt) return
+    locateStatus(attempt, 'page', 'Waiting for the page…')
+    locateWhenReady(attempt, view)
+  }
+  if (view.element.inert) {
+    locateStatus(attempt, 'restoring', 'Restoring pane…')
+    goTo(finding.paneId, false, locate)
+  } else locate()
+}
+
+function openLocateUrl(finding: ElementFinding): void {
+  const attempt = locating
+  const view = views.get(finding.paneId)
+  if (!view || attempt?.finding.id !== finding.id || attempt.phase !== 'prompt' || locateUnavailable(finding)) return
+  locateCard(finding)?.querySelector<HTMLButtonElement>('.locate-button')?.focus({ preventScroll: true })
+  if (view.ready && sameLocatePage(view.webview.getURL(), finding.url)) {
+    locateStatus(attempt, 'page', 'Waiting for the page…')
+    locateWhenReady(attempt, view)
+    return
+  }
+  locateStatus(attempt, 'opening', 'Opening finding URL…')
+  void navigatePane(finding.paneId, finding.url)
+    .catch(() => locateStatus(attempt, 'result', 'Could not open the finding URL.'))
+}
+
 function openSavedLink(link: SavedLink, paneId = state.tiling.current ?? undefined): void {
   if (link.session) {
     openNewPage(link.label, link.url, link.session)
@@ -233,6 +333,9 @@ function openAddPane(): void {
 }
 function applyState(next: AppState): void {
   if (state && next.revision < state.revision) return
+  if (locating && (next.activeWorkspaceId !== locating.finding.workspaceId ||
+      !next.panes.some(pane => pane.id === locating?.finding.paneId) ||
+      !next.findings.some(finding => finding.id === locating?.finding.id))) cancelLocate()
   const switched = !state || state.activeWorkspaceId !== next.activeWorkspaceId
   if (switched) {
     for (const pane of state?.panes ?? []) {
@@ -515,7 +618,6 @@ function createPane(pane: Pane): PaneView {
   const menuContext = document.createElement('p')
   menuContext.className = 'menu-context'
   const webview = document.createElement('webview') as Electron.WebviewTag
-  let ready = false
   let pageGeneration = 0
   const resetPicker = (): void => {
     pick.setAttribute('aria-pressed', 'false')
@@ -643,20 +745,27 @@ function createPane(pane: Pane): PaneView {
   webview.setAttribute('allowpopups', '')
   webview.setAttribute('src', pane.wakeUrl ?? pane.startUrl)
   webview.addEventListener('dom-ready', () => void run(async () => {
-    ready = false
+    view.ready = false
     pick.disabled = true
     resetPicker()
     await api.associateGuest(pane.id, webview.getWebContentsId())
-    ready = true
+    view.ready = true
     pick.disabled = false
+    if (locating?.finding.paneId === pane.id) locateWhenReady(locating, view)
   }))
   webview.addEventListener('did-start-navigation', event => {
     if (event.isMainFrame) {
       pageGeneration++
+      if (locating?.finding.paneId === pane.id) {
+        if (locating.phase === 'opening' && sameLocatePage(event.url, locating.finding.url)) locating.navigationStarted = true
+        if (locating.phase === 'matching') {
+          locateStatus(locating, 'result', 'The page changed before Locate finished. Try again.')
+        }
+      }
       if (letterPickPane === pane.id) endLetterPick()
       if (inlineNote?.paneId === pane.id) closeInlineNote()
     }
-    if (event.isMainFrame && !event.isInPlace) { ready = false; pick.disabled = true; resetPicker() }
+    if (event.isMainFrame && !event.isInPlace) { view.ready = false; pick.disabled = true; resetPicker() }
   })
   const navigated = (): void => {
     url.value = webview.getURL()
@@ -665,16 +774,44 @@ function createPane(pane: Pane): PaneView {
     resetPicker()
   }
   webview.addEventListener('did-navigate', navigated)
-  webview.addEventListener('did-navigate-in-page', () => {
+  webview.addEventListener('did-navigate-in-page', event => {
+    if (!event.isMainFrame) return
     webview.send('picker:clear')
     navigated()
+    if (locating?.finding.paneId === pane.id) locateWhenReady(locating, view)
+  })
+  webview.addEventListener('did-stop-loading', () => {
+    if (locating?.finding.paneId === pane.id) locateWhenReady(locating, view)
   })
   webview.addEventListener('did-fail-load', event => {
-    if (event.errorCode !== -3 && event.isMainFrame && state.panes.some(item => item.id === pane.id))
-      status(`Could not load ${label.textContent}: ${event.errorDescription}`, true)
+    if (event.errorCode === -3 || !event.isMainFrame || !state.panes.some(item => item.id === pane.id)) return
+    status(`Could not load ${label.textContent}: ${event.errorDescription}`, true)
+    if (locating?.finding.paneId === pane.id && ['page', 'opening'].includes(locating.phase)) {
+      locateStatus(locating, 'result', 'Could not load the page.')
+    }
   })
   webview.addEventListener('ipc-message', event => {
     if (!state.panes.some(item => item.id === pane.id)) return
+    if (event.channel === 'picker:located') {
+      const result = locateResultSchema.safeParse(event.args[0])
+      if (!result.success || locating?.phase !== 'matching' ||
+          locating.finding.paneId !== pane.id || locating.id !== result.data.id) return
+      const { match, sensitive } = result.data
+      if (match === 'wrong-page') {
+        locateStatus(locating, 'prompt', 'This pane is on a different page.')
+        return
+      }
+      const messages = {
+        exact: 'Located exactly.',
+        'text-changed': 'Likely match (text changed).',
+        likely: 'Likely match.',
+        'not-found': 'Not found on this page.',
+        busy: 'Finish or cancel Pick before locating.'
+      }
+      const detail = sensitive && match !== 'busy' ? ' Text matching skipped on this sensitive path.' : ''
+      locateStatus(locating, 'result', messages[match] + detail)
+      return
+    }
     if (event.channel === 'picker:hints-ended' && letterPickPane === pane.id) {
       endLetterPick(false)
       status('No element hints available. Press f to try again, or p to pick with the mouse.')
@@ -716,7 +853,7 @@ function createPane(pane: Pane): PaneView {
         if (views.has(pane.id)) {
           webview.send('picker:clear', noteId)
           resetPicker()
-          pick.disabled = !ready
+          pick.disabled = !view.ready
         }
       }
     })
@@ -725,7 +862,7 @@ function createPane(pane: Pane): PaneView {
   page.className = 'pane-page'
   page.append(webview)
   element.append(toolbar, menu, page)
-  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick, back, forward, reload,
+  const view = { element, page, webview, label, context, menuContext, menu, menuToggle, url, width, pick, back, forward, reload, ready: false,
     letterPick, lastBox: { x: 0, y: 0, width: 390, height: 500 } }
   views.set(pane.id, view)
   // The article and its live guest stay attached at this DOM position for their lifetime.
@@ -764,7 +901,7 @@ function setCurrent(id: string): void {
     ? { ...tiling, current: id, maximised: tiling.maximised ? id : null } : tiling)
 }
 
-function goTo(id: string, replaceParked = false): void {
+function goTo(id: string, replaceParked = false, after?: () => void): void {
   changeTiles((tiling, bounds) => {
     if (!state.panes.some(pane => pane.id === id)) return tiling
     if (replaceParked) {
@@ -783,6 +920,7 @@ function goTo(id: string, replaceParked = false): void {
   }, () => {
     const view = views.get(id)
     if (view && !workspaceMode && !view.element.inert) view.webview.focus()
+    after?.()
   })
 }
 
@@ -1004,16 +1142,19 @@ function renderPanes(): void {
   for (const [id, view] of views) {
     if (!ids.has(id)) { noteResize.unobserve(view.webview); view.element.remove(); views.delete(id) }
   }
+  const strip = $('focus-strip')
+  // Outside zen the strip takes layout space, so settle it before measuring the workspace.
+  strip.hidden = !$('app-header').hidden || !state.panes.length
   const bounds = workspaceBounds()
   const { tiles, dividers } = projectTiles(state.tiling, bounds)
+  // Zen fixes the strip over the workspace, so its tile-dependent visibility cannot change the bounds.
+  if (state.chrome.zen && tiles.size === state.panes.length) strip.hidden = true
   $('empty').hidden = tiles.size > 0
   $('empty-heading').textContent = state.panes.length ? 'All panes are parked' : 'Compare your roles side by side'
   $('empty-copy').hidden = state.panes.length > 0
   $('first-pane').textContent = state.panes.length ? 'Go to pane' : 'Add your first pane'
   $('add-pane').title = ids.size >= LIVE_PANE_LIMIT ? 'Live pane limit reached. Choose a workspace to put to sleep.' : ''
   const focusedChip = (document.activeElement as HTMLElement | null)?.dataset.paneChip
-  const strip = $('focus-strip')
-  strip.hidden = !$('app-header').hidden || !state.panes.length || (state.chrome.zen && tiles.size === state.panes.length)
   strip.replaceChildren()
   const chips = $('pane-chips')
   chips.replaceChildren()
@@ -1420,6 +1561,19 @@ function renderQueue(): void {
     }
     const controls = document.createElement('div')
     controls.className = 'finding-actions'
+    if (finding.kind === 'element') {
+      const locate = button('Locate', () => startLocate(finding))
+      locate.className = 'locate-button'
+      const reason = locateUnavailable(finding)
+      if (reason) {
+        locate.disabled = true
+        locate.setAttribute('aria-description', reason)
+        const tooltip = document.createElement('span')
+        tooltip.title = reason
+        tooltip.append(locate)
+        controls.append(tooltip)
+      } else controls.append(locate)
+    }
     controls.append(button('Copy', () => act(async () => { await api.copyFinding(finding.id, cardScope); status('Finding copied. Its sent status is unchanged.') })))
     if (!finding.archivedAt) controls.append(button('Archive', () => archive([finding.id], cardScope)))
     if (finding.archivedAt) controls.append(
@@ -1442,6 +1596,17 @@ function renderQueue(): void {
       button('Delete', () => act(async () => { applyState(await api.deleteFinding(finding.id, cardScope)); status('Finding deleted.') })))
     agents.decorateCard(card, finding, controls)
     card.append(controls)
+    if (finding.kind === 'element') {
+      const message = document.createElement('p')
+      message.className = 'locate-message hint'
+      message.setAttribute('role', 'status')
+      const prompt = document.createElement('div')
+      prompt.className = 'finding-actions locate-prompt'
+      prompt.append(button('Open finding URL in this pane', () => openLocateUrl(finding)),
+        button('Cancel', () => cancelLocate(true)))
+      card.append(message, prompt)
+      renderLocate(card, locating?.finding.id === finding.id ? locating : undefined)
+    }
     if (scope.kind === 'folder' || scope.kind === 'all') {
       let group = groups.get(finding.workspaceId)
       if (!group) {
@@ -1817,6 +1982,11 @@ document.addEventListener('keydown', event => {
   // Main intercepts native shortcuts (including guest focus) and prevents their
   // keydown. This handles shell-only dispatch without handling that event twice.
   if (!state || httpAuth.open || event.defaultPrevented || event.repeat || event.isComposing) return
+  if (event.key === 'Escape') {
+    if (locating?.phase === 'prompt') { event.preventDefault(); cancelLocate(true); return }
+    if (locating?.phase === 'matching') cancelLocate()
+    else clearLocatedElement()
+  }
   const editable = (event.target as Element).closest('input, textarea, select, [contenteditable=true]')
   if (workspaceMode && !event.altKey && !event.metaKey && !event.ctrlKey && !editable && workspaceCommand(event.key)) {
     event.preventDefault()
@@ -1918,7 +2088,7 @@ $('sensitive-form').addEventListener('submit', event => {
   act(async () => {
     applyState(await api.saveSensitivePaths(paths))
     $<HTMLDialogElement>('sensitive-dialog').close()
-    status('Sensitive paths saved for future captures.')
+    status('Sensitive paths saved.')
   })
 })
 for (const id of ['filter-pane', 'filter-archive', 'filter-status', 'filter-kind', 'filter-search']) {
@@ -1948,7 +2118,10 @@ void run(async () => {
     else if (event.kind === 'httpAuth') showHttpAuth(event.challenge)
     else if (event.kind === 'httpAuthDismissed') { if (authId === event.id) finishHttpAuth(false, false) }
     else if (event.kind === 'newLinkSession') showNewLinkSession(event.paneId, event.url)
-    else if (!httpAuth.open && workspaceMode) workspaceCommand(event.key)
+    else if (!httpAuth.open && workspaceMode) {
+      if (event.key === 'Escape') clearLocatedElement()
+      workspaceCommand(event.key)
+    }
   })
   applyState(loaded.state)
   const { width, height } = workspaceBounds()
